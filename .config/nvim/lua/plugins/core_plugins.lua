@@ -273,4 +273,15 @@ return {
       { "<leader>vl", ToggleNoiceHistory, desc = "Toggle NoiceHistory" },
     },
   },
+  {
+    "MomePP/herd.nvim",
+    event = "VeryLazy",
+    opts = {
+      tools = {
+        pi = {
+          cmd = { "lite", "pi", "--provider", "litellm", "--model", "litellm/gpt-6.1-sol-claude-compatible[1m]" },
+        },
+      },
+    },
+  },
 }
