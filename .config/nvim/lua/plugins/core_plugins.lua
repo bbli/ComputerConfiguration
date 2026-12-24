@@ -30,6 +30,14 @@ return {
   -- add my colorscheme to LazyVim
   { "sainnhe/edge" },
   {
+    "folke/snacks.nvim",
+    opts = {
+      image = {
+        enabled = true,
+      },
+    },
+  },
+  {
     "folke/which-key.nvim",
     event = "VeryLazy",
     opts = {
