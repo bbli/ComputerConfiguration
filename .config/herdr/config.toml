@@ -27,3 +27,9 @@ scrollback_limit_bytes = 10000000
 
 [ui]
 status_indicators = "symbols"
+
+[ui.sidebar.agents]
+rows = [
+  ["state_icon", "agent", "state_text"],
+  ["workspace", "tab"],
+]
