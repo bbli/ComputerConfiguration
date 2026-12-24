@@ -16,7 +16,7 @@ previous_tab = "prefix+left"
 new_workspace = "prefix+c"
 new_tab = "prefix+shift+c"
 switch_tab = "prefix+shift+1..9"
-switch_workspace = "prefix+1..9"
+focus_agent = "prefix+1..9"
 
 [ui.toast]
 delivery = "system"
