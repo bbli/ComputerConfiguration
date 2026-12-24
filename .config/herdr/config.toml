@@ -16,8 +16,14 @@ switch_tab = "prefix+shift+1..9"
 switch_workspace = "prefix+1..9"
 
 [ui.toast]
-delivery = "herdr"
+delivery = "system"
 
 [theme]
 name = "dracula"
 auto_switch = false
+
+[advanced]
+scrollback_limit_bytes = 10000000
+
+[ui]
+status_indicators = "dots"
