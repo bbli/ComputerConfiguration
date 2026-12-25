@@ -1,0 +1,136 @@
+# hp — persistent agents, disposable clients
+
+`hp` targets the **original Herdr TUI** (`herdr`), not `hc`, herdr-core, or herdr-app.
+It launches an agent in a Herdr-owned pane while showing an interactive client in
+your current terminal. Closing Neovim or its terminal buffer disconnects that
+client; it does not terminate an established backing agent.
+
+## Requirements and deployment
+
+- Linux, Python 3.9+, original Herdr TUI with public `layout.apply`, `pane.move`,
+  event subscriptions, and `terminal session control` (source baseline: 0.9.5).
+- `herdr` and the selected agent executable on the invoking shell's `PATH`.
+- Invocation inside a managed Herdr pane, with terminal stdin and stdout.
+
+The repository's stow layout provides `.local/bin/hp` and
+`.local/share/hp/hp_lib`. Deploy **both**, preserving the executable bit, and
+ensure `~/.local/bin` is on `PATH`. No dependency installation, global stow run,
+Herdr plugin registration, or Neovim mapping change is necessary. An old fish
+`hp` function was removed from this checkout; already-running shells may retain
+it until you run `functions --erase hp` or restart your shell.
+
+The fish configuration has a pre-existing unrelated trailing conflict marker;
+resolve that independently before sourcing the entire file. hp does not require
+sourcing it.
+
+## Commands
+
+```sh
+hp                              # pi, with native pi defaults
+hp --provider NAME --model MODEL # all agent arguments remain ordered values
+hp 'Inspect @HERDER.md; do not edit'
+hp run /path/to/codex ARGUMENTS   # exact executable, not a shell alias/function
+hp -- attach                    # literal pi prompt "attach", not wrapper command
+hp attach                       # reconnect to a live run from this origin tab
+hp help                         # wrapper usage; works without a TTY or Herdr
+```
+
+There is no `hp start`, `hp result`, or automatic reconnect. Native pi handles
+print/json/rpc, help/version/export, and configuration/package maintenance;
+hp rejects those requests before creating backing resources. Known pi options'
+values are distinguished from flags; unknown extension option arities are not
+generically inferred. This is an interactive coding-agent wrapper, not an
+arbitrary process launcher or machine-protocol proxy.
+
+## Placement and selection
+
+Origin is your **current Herdr tab identity**, not its cwd or label. Each origin
+has one positively owned visible `<origin-label>-Agents` tab in the same
+workspace. Repeated launches create new panes and independent agents there.
+Unrelated equal-label tabs are not borrowed. Explicit renames of the origin
+update the backing label; manual backing renames are corrected. hp-owned backing
+tabs are eventually moved after ordinary tabs, preserving each group's order.
+
+Each new run and its pane are named `hp-1`, `hp-2`, … across the selected server
+instance; numbers are not reused after exit. Allocation failures can leave gaps.
+
+`hp attach` connects directly when one live run matches. With several matches,
+it presents a terminal-native fuzzy picker with identifying names, status/title, and refreshed
+visible ANSI-screen previews. Browsing does not control or focus the agents.
+Preview failure is shown explicitly; selection revalidates the original run and
+never falls back to a replacement occupant or another origin's agent.
+
+## Client keys and takeover
+
+With the agreed outer Herdr prefix **Ctrl+Q**, and Neovim terminal-input mode:
+
+- **Ctrl+B then lowercase q:** release only this client; return to its shell.
+- **Ctrl+B twice:** forward one logical Ctrl+B to the agent.
+- **Ctrl+C / Ctrl+D:** agent-owned input, not hp detach commands.
+
+Intervening editor/outer keybindings can intercept keys; hp does not rewrite
+those bindings. Bracketed paste is forwarded without interpreting its contents
+as local shortcuts. Outer Herdr departure is not an hp detach request.
+
+Ordinary attach requests takeover. The displaced hp client reports displacement,
+restores its terminal, and returns success; the same backing agent continues.
+Only one controller owns input/resize authority. After established link loss,
+hp reports an error and returns; retry with an explicit `hp attach`.
+
+Focusing any hp backing pane redirects to the valid current controller's Herdr
+host pane, when available. The public Herdr focus API moves **all connected outer
+TUI clients on that server**; brief backing display is possible. It does not
+activate a particular Neovim buffer or OS window. With no valid client, the
+backing remains selected; no agent/client is auto-created.
+
+## Environment, completion, and cleanup
+
+A new agent gets the caller's exported application environment, including
+absences, exact argument values, and cwd. Origin/outer terminal and nesting
+markers are excluded; the backing supplies its actual Herdr/PTY identity.
+Secret-bearing environment values are transferred through private state, never
+Herdr command argv. Later attachment does not change the original environment.
+
+A dedicated supervisor owns the original agent under PTYs and captures stdout
+separately from stderr. After actual original-process exit **and stdout capture
+drain**, hp restores the available client terminal and reprints only an actually
+emitted final pi resume hint. It does not synthesize a missing hint or retrieve
+historical detached results. Quit veto leaves the interaction running.
+
+Then hp closes only the verified dedicated original pane. Siblings, user shells,
+and the workspace are preserved. Unsafe/failed cleanup warns without overriding
+the original exit status. The sole pane of the sole workspace tab is retained.
+
+A **new launch's failed first attachment** is different: hp attempts to stop/reap
+that original new run and remove its dedicated pane, then reports failure.
+Existing-run attach failures and established client loss never use that rollback.
+A process exiting even with code 0 before first attachment is a failed interactive
+launch, not success. Uncertain cleanup reports known IDs and never widens deletion.
+
+Statuses: original established agent exit code; unhandled signal `128 + signal`;
+normal detach/displacement/picker cancellation/help `0`; operational errors `1`;
+invalid wrapper grammar `2`.
+
+## Implementation boundaries and diagnostics
+
+- Public JSON socket API owns layout/reads/events/focus; public
+  `herdr terminal session control` owns the attachment transport. hp does not
+  implement Herdr's private binary protocol or modify Herdr/pi.
+- Layout creation starts a dedicated supervisor by exact argv. For later runs,
+  its setup pane moves into the owned tab **before the agent-start handoff**.
+  No existing layout is replaced, no startup approval is auto-answered.
+- Session-scoped private state lives under `$XDG_RUNTIME_DIR/hp`, or
+  `/tmp/hp-<uid>/hp`. Files are 0600, directories 0700; socket-instance identity,
+  UUID run handles, and Linux kernel process-start witnesses guard ownership.
+- A detached helper observes events and rereads current state after recovery.
+  `reconcile-status.json`, `focus-status.json`, and `helper.log` in the session
+  state directory expose helper failures independently of editor lifetime.
+  Private completed records support live exit delivery/identity only, not a
+  historical-results interface; no full transcript is archived.
+- Herdr server/pane/tab termination and arbitrary agent/extension behavior are
+  not prevented. No guarantee across server restart or origin deletion.
+- Dedicated simultaneous-launch, numbering-allocation, and takeover-race tests
+  were explicitly deferred. This does not relax ownership safeguards.
+
+Verification status belongs in the external design's coverage ledger and saved
+reports. Source compatibility and an unverified candidate are not runtime proof.
