@@ -10,6 +10,7 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
+from tests.hp.label_support import expected_backing_label
 from tests.hp.cli_pi_support import CliPiRuntimeMixin
 from tests.hp.place_a_support import (
     Deadline,
@@ -509,8 +510,8 @@ class EnvCallerRuntimeMixin(CliPiRuntimeMixin):
             "pane_belongs_tab": backing_pane.get("tab_id") == B,
             "pane_terminal_matches": backing_pane.get("terminal_id") == run.get("terminal_id"),
             "tab_workspace_matches": backing_tab.get("workspace_id") == W,
-            "tab_label_exact": backing_tab.get("label") == origin.label + "-Agents",
-            "visible_outer_contains_label": (origin.label + "-Agents") in strip_ansi(final["outer"]),
+            "tab_label_exact": backing_tab.get("label") == expected_backing_label(origin.label),
+            "visible_outer_contains_label": expected_backing_label(origin.label) in strip_ansi(final["outer"]),
             "pane_process_supervisor_matches": backing_process.get("shell_pid") == ready["supervisor"]["pid"],
             "layout_command_matches": bool(leaf and leaf.get("command") == run.get("command")),
             "child_live": _live_process(ready["child"]["pid"], ready["child"]["start"]),

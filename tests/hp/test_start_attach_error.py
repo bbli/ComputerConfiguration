@@ -7,6 +7,7 @@ import time
 import unittest
 from pathlib import Path
 
+from tests.hp.label_support import expected_backing_label
 from tests.hp.place_a_support import _live_process
 from tests.hp.start_attach_error_support import StartAttachErrorRuntime
 
@@ -52,7 +53,7 @@ class TestStartAttachError(unittest.TestCase):
                 "U_pane_in_tab": base_panes.get(u["pane_id"], {}).get("tab_id") == b_tab,
                 "B_pane_in_tab": base_panes.get(b_pane_id, {}).get("tab_id") == b_tab,
                 "U_marker_live_pane": u["marker"] in runtime.normalized(u["pane_text"]),
-                "backing_label_suffix": base_tabs.get(b_tab, {}).get("label") == origin.label + "-Agents",
+                "backing_label_suffix": base_tabs.get(b_tab, {}).get("label") == expected_backing_label(origin.label),
                 "one_fixture_record": len(runtime._record_files()) == 1,
                 "no_a_before_launch": len(runtime._runs()) == 1,
             }
@@ -171,7 +172,7 @@ class TestStartAttachError(unittest.TestCase):
                 "B_child_live_post2": post2["b_child_live"] is True,
                 "B_supervisor_live_post2": post2["b_supervisor_live"] is True,
                 "U_shell_live_post2": post2["u_shell_live"] is True,
-                "B_tab_identity_preserved": b_tab in tabs_after and tabs_after[b_tab].get("label") == origin.label + "-Agents",
+                "B_tab_identity_preserved": b_tab in tabs_after and tabs_after[b_tab].get("label") == expected_backing_label(origin.label),
                 "U_pane_identity_preserved": u_pane_after.get("terminal_id") == u["terminal_id"],
                 "B_pane_identity_preserved": b_pane_after.get("terminal_id") == b_run["terminal_id"],
                 "U_still_in_same_tab": u_pane_after.get("tab_id") == b_tab,
@@ -226,7 +227,7 @@ class TestStartAttachError(unittest.TestCase):
                 "C_pane_new": c_run["pane_id"] not in (b_pane_id, a_pane_id, u["pane_id"]),
                 "C_terminal_new": c_run["terminal_id"] not in (b_run["terminal_id"], a_terminal_id, u["terminal_id"]),
                 "C_in_surviving_backing": c_run["tab_id"] == b_tab and c_obs["bt_tab"] is not None,
-                "C_backing_label": c_obs["bt_tab"].get("label") == origin.label + "-Agents",
+                "C_backing_label": c_obs["bt_tab"].get("label") == expected_backing_label(origin.label),
                 "C_pane_in_public_tab": c_obs["c_pane"] is not None and c_obs["c_pane"].get("tab_id") == b_tab,
                 "C_three_panes_in_backing": len([p for p in c_obs["public"]["panes"] if p.get("tab_id") == b_tab]) == 3,
                 "C_no_A_pane": c_obs["a_pane_present"] is False,

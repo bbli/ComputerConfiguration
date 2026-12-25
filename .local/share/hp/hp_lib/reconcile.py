@@ -9,6 +9,7 @@ import time
 from pathlib import Path
 
 from .herdr import ApiError, Herdr, HpError, cli_environment
+from .labels import backing_tab_label
 from .state import OwnershipError, SessionStore, file_lock, process_identity, process_matches, read_json, validate_dedicated_pane, write_json
 
 
@@ -64,7 +65,7 @@ def reconcile_tabs(store, api):
             tabs = api.tabs(association["workspace_id"])
             by_id = {tab["tab_id"]: tab for tab in tabs}
             if origin in by_id and association["tab_id"] in by_id:
-                target = by_id[origin]["label"] + "-Agents"
+                target = backing_tab_label(by_id[origin]["label"])
                 if by_id[association["tab_id"]]["label"] != target:
                     api.call("tab.rename", tab_id=association["tab_id"], label=target)
         for workspace in {value["workspace_id"] for value in owned.values()}:

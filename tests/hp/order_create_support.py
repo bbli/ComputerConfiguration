@@ -18,6 +18,7 @@ import time
 from pathlib import Path
 from typing import Any
 
+from tests.hp.label_support import expected_backing_label
 from tests.hp.pick_none_support import PickNoneRuntime
 from tests.hp.place_a_support import (
     Deadline,
@@ -673,8 +674,8 @@ class OrderCreateRuntime(PickNoneRuntime):
             "two_distinct_backing_tabs": A["run"].get("tab_id") != B["run"].get("tab_id") and len(backing_tabs) == 2,
             "backings_distinct_from_origins": not ({E.tab_id, U.tab_id} & backing_tabs),
             "u_not_backing": U.tab_id not in backing_tabs and U.pane_id not in {A["run"].get("pane_id"), B["run"].get("pane_id")},
-            "a_backing_label_exact": A["tab"].get("label") == f"{E.label}-Agents",
-            "b_backing_label_exact": B["tab"].get("label") == f"{U.label}-Agents",
+            "a_backing_label_exact": A["tab"].get("label") == expected_backing_label(E.label),
+            "b_backing_label_exact": B["tab"].get("label") == expected_backing_label(U.label),
         }
 
     def create_logs(self, origin: Origin, label: str) -> dict[str, Any]:

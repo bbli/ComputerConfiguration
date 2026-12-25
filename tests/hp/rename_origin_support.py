@@ -39,7 +39,7 @@ class RenameOriginRuntime(CliPiRuntimeMixin, LaunchRepeatRuntime):
         self._init_cli_pi()
         self.helper_record: dict[str, Any] | None = None
         self.review_origin_label = "Review"
-        self.review_backing_label = "Review-Agents"
+        self.review_backing_label = "R...w"
 
     def _write_identity(self) -> None:
         PlaceARuntime._write_identity(self)
@@ -292,7 +292,7 @@ class RenameOriginRuntime(CliPiRuntimeMixin, LaunchRepeatRuntime):
         u_state = self.capture_u_state(u, "stage1")
         checks = {
             "origin_label_before": origin_tab.get("label") == origin.label == "Editor",
-            "backing_label_before": backing_tab.get("label") == "Editor-Agents",
+            "backing_label_before": backing_tab.get("label") == "E...r",
             "backing_identity": backing_tab.get("tab_id") == B and backing_tab.get("workspace_id") == origin.workspace_id,
             "backing_pane_identity": backing_pane.get("pane_id") == P and backing_pane.get("tab_id") == B,
             "same_workspace": origin_tab.get("workspace_id") == backing_tab.get("workspace_id") == origin.workspace_id,
@@ -311,7 +311,7 @@ class RenameOriginRuntime(CliPiRuntimeMixin, LaunchRepeatRuntime):
             "one_run_dir": len(self._run_dirs_for_state(state)) == 1,
             "one_fixture_record": len(sorted(self.records.glob("record-*.json"))) == 1,
             "u_matched": u_state["matched"],
-            "labels_visible": origin.label in strip_ansi(outer) and "Editor-Agents" in strip_ansi(outer),
+            "labels_visible": origin.label in strip_ansi(outer) and "E...r" in strip_ansi(outer),
             "backing_contains_ready": f"CLIPI_READY:{self.token}:PID={record['pid']}:START={record['start']}" in backing_text,
             "origin_contains_ready": f"CLIPI_READY:{self.token}:PID={record['pid']}:START={record['start']}" in origin_text,
         }
@@ -405,7 +405,7 @@ class RenameOriginRuntime(CliPiRuntimeMixin, LaunchRepeatRuntime):
             deadline.sleep(0.5)
         last["settled"] = False
         self.save("stage2-relabel-timeout.json", json.dumps(last, indent=2, default=str) + "\n")
-        raise AssertionError(f"owned backing tab B did not acquire Review-Agents within 30s: {last['backing']}")
+        raise AssertionError(f"owned backing tab B did not acquire R...w within 30s: {last['backing']}")
 
     def capture_stage2_outcome(
         self, origin, state: dict[str, Any], baseline: dict[str, Any], record: dict[str, Any],

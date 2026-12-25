@@ -13,6 +13,7 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
+from tests.hp.label_support import expected_backing_label
 from tests.hp.name_session_support import NameSessionRuntime
 from tests.hp.place_a_support import (
     Deadline,
@@ -407,7 +408,7 @@ class NameNoReuseRuntime(NameSessionRuntime):
                     "pane_id": origin.pane_id,
                     "terminal_id": origin.terminal_id,
                 },
-                "expected_backing_label": origin.label + "-Agents",
+                "expected_backing_label": expected_backing_label(origin.label),
                 "expected_origin_tab_id": origin.tab_id,
                 "expected_workspace_id": W,
             }
@@ -635,12 +636,12 @@ class NameNoReuseRuntime(NameSessionRuntime):
                 and item["pane"].get("tab_id") == item["tab_id"]
             )
             stage5_checks[f"{key}_backing_tab_label"] = bool(
-                item["backing_tab"].get("label") == origin.label + "-Agents"
+                item["backing_tab"].get("label") == expected_backing_label(origin.label)
                 and item["backing_tab"].get("tab_id") == item["tab_id"]
                 and item["backing_tab"].get("workspace_id") == W
             )
             stage5_checks[f"{key}_tab_list_label"] = bool(
-                tab_entry and tab_entry.get("label") == origin.label + "-Agents"
+                tab_entry and tab_entry.get("label") == expected_backing_label(origin.label)
             )
             stage5_checks[f"{key}_pane_in_tab"] = any(
                 p.get("pane_id") == item["pane_id"] and p.get("terminal_id") == item["terminal_id"]

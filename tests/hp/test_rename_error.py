@@ -61,7 +61,7 @@ class TestRenameError(unittest.TestCase):
                 "warning_status": warning,
                 "stage3_recovery_matched": stage3["matched"],
                 "final_backing_label": recovered["backing_tab"]["label"],
-                "stale_review_not_used": recovered["backing_tab"]["label"] != "Review-Agents",
+                "stale_review_not_used": recovered["backing_tab"]["label"] != "R...w",
                 "stage4_settled_matched": window["matched"],
                 "settled_samples": window["sample_count"],
                 "lost_successful_mutation_response_branch": "not exercised by token read/API-unavailable fault control",

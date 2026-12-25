@@ -17,6 +17,7 @@ import time
 from pathlib import Path
 from typing import Any
 
+from tests.hp.label_support import expected_backing_label
 from tests.hp.order_create_support import OrderCreateRuntime
 from tests.hp.place_a_support import (
     Deadline,
@@ -227,7 +228,7 @@ class OrderEditorGoneRuntime(OrderCreateRuntime):
                 and a_state["child_live"] and a_state["supervisor_live"] and a_state["fixture_live"]
                 and len([e for e in associations if e.get("run_id") == a_state["run"].get("id") and e.get("origin_tab_id") == E.tab_id]) == 1
             ),
-            "a_backing_label_exact": a_state["tab"].get("label") == f"{E.label}-Agents",
+            "a_backing_label_exact": a_state["tab"].get("label") == expected_backing_label(E.label),
             "baseline_order": baseline["ordered_ids"] == target,
             "helper_owned_live": bool(helper.get("owned_live")),
             "reconcile_healthy": reconcile.get("ok") is True and float(reconcile.get("time", 0)) > baseline_after,

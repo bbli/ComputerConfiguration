@@ -10,6 +10,7 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
+from tests.hp.label_support import expected_backing_label
 from tests.hp.cli_pi_support import CliPiRuntimeMixin
 from tests.hp.launch_repeat_support import LaunchRepeatRuntime
 from tests.hp.place_a_support import (
@@ -477,7 +478,7 @@ for line in sys.stdin:
         final_backing_matches = []
         for line in final["outer_ansi"].splitlines():
             final_origin_matches.extend(_sgr_style(line, origin.label))
-            final_backing_matches.extend(_sgr_style(line, origin.label + "-Agents"))
+            final_backing_matches.extend(_sgr_style(line, expected_backing_label(origin.label)))
         base_style = base_matches[0]["style"] if base_matches else None
         final_origin_style = final_origin_matches[0]["style"] if final_origin_matches else None
         final_backing_style = final_backing_matches[0]["style"] if final_backing_matches else None
@@ -544,7 +545,7 @@ for line in sys.stdin:
             "no_non_origin_focus_events": not violations,
             "same_supervisor_live": _live_process(Hs["pid"], Hs["start"]),
             "same_child_live": _live_process(child["pid"], child["start"]),
-            "backing_visible_same_workspace": final["backing_tab"].get("label") == origin.label + "-Agents" and final["backing_pane"].get("workspace_id") == W,
+            "backing_visible_same_workspace": final["backing_tab"].get("label") == expected_backing_label(origin.label) and final["backing_pane"].get("workspace_id") == W,
         }
         info = {
             "checks": checks,

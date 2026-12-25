@@ -569,7 +569,7 @@ class OrderDragRuntime(OrderCreateRuntime):
                 and post["A"]["pane"].get("pane_id") == baseline["A"]["pane"].get("pane_id")
                 and post["A"]["pane"].get("terminal_id") == baseline["A"]["pane"].get("terminal_id")
                 and post["A"]["tab"].get("workspace_id") == baseline["A"]["tab"].get("workspace_id")
-                and post["A"]["tab"].get("label") == "Editor-Agents"
+                and post["A"]["tab"].get("label") == "E...r"
                 and post["A"]["layout_command"] == baseline["A"]["layout_command"]
                 and post["A"]["layout_shape"] == baseline["A"]["layout_shape"]
                 and post["A"]["marker_present"] is True
@@ -587,7 +587,7 @@ class OrderDragRuntime(OrderCreateRuntime):
                 and post["B"]["pane"].get("pane_id") == baseline["B"]["pane"].get("pane_id")
                 and post["B"]["pane"].get("terminal_id") == baseline["B"]["pane"].get("terminal_id")
                 and post["B"]["tab"].get("workspace_id") == baseline["B"]["tab"].get("workspace_id")
-                and post["B"]["tab"].get("label") == "Logs-Agents"
+                and post["B"]["tab"].get("label") == "L...s"
                 and post["B"]["layout_command"] == baseline["B"]["layout_command"]
                 and post["B"]["layout_shape"] == baseline["B"]["layout_shape"]
                 and post["B"]["marker_present"] is True

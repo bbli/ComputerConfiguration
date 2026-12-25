@@ -7,6 +7,7 @@ import time
 import unittest
 from pathlib import Path
 
+from tests.hp.label_support import expected_backing_label
 from tests.hp.place_a_support import _live_process
 from tests.hp.start_rollback_error_support import StartRollbackErrorRuntime
 
@@ -60,7 +61,7 @@ class TestStartRollbackError(unittest.TestCase):
                 "U_pane_in_tab": base_panes.get(u["pane_id"], {}).get("tab_id") == b_tab,
                 "B_pane_in_tab": base_panes.get(b_pane_id, {}).get("tab_id") == b_tab,
                 "U_marker_live_pane": u["marker"] in runtime.normalized(u["pane_text"]),
-                "backing_label_suffix": base_tabs.get(b_tab, {}).get("label") == origin.label + "-Agents",
+                "backing_label_suffix": base_tabs.get(b_tab, {}).get("label") == expected_backing_label(origin.label),
                 "one_fixture_record": len(runtime._record_files()) == 1,
                 "no_a_before_launch": len(runtime._runs()) == 1,
             }
@@ -290,7 +291,7 @@ class TestStartRollbackError(unittest.TestCase):
                 "B_supervisor_live_post2": post2["b_supervisor_live"] is True,
                 "U_shell_live_post2": post2["u_shell_live"] is True,
                 "B_tab_identity_preserved": b_tab in tabs_after
-                and tabs_after[b_tab].get("label") == origin.label + "-Agents",
+                and tabs_after[b_tab].get("label") == expected_backing_label(origin.label),
                 "U_pane_identity_preserved": u_pane_after.get("terminal_id") == u["terminal_id"],
                 "B_pane_identity_preserved": b_pane_after.get("terminal_id")
                 == b_run["terminal_id"],

@@ -15,6 +15,7 @@ import time
 from pathlib import Path
 from typing import Any
 
+from tests.hp.label_support import expected_backing_label
 from tests.hp.launch_repeat_support import LaunchRepeatRuntime
 from tests.hp.place_a_support import (
     Deadline,
@@ -638,7 +639,7 @@ class NameSessionRuntime(LaunchRepeatRuntime):
             "pane_terminal_matches": pane.get("terminal_id") == run.get("terminal_id"),
             "pane_tab_matches": pane.get("tab_id") == T,
             "pane_workspace_matches": pane.get("workspace_id") == W,
-            "backing_tab_label_matches": tab.get("label") == origin.label + "-Agents",
+            "backing_tab_label_matches": tab.get("label") == expected_backing_label(origin.label),
             "backing_tab_identity_matches": tab.get("tab_id") == T and tab.get("workspace_id") == W,
             "origin_tab_label_preserved": origin_tab.get("label") == origin.label,
             "origin_tab_identity_matches": (
@@ -647,7 +648,7 @@ class NameSessionRuntime(LaunchRepeatRuntime):
             ),
             "tab_list_backing_matches": bool(
                 tab_match
-                and tab_match.get("label") == origin.label + "-Agents"
+                and tab_match.get("label") == expected_backing_label(origin.label)
                 and tab_match.get("workspace_id") == W
             ),
             "tab_list_origin_matches": bool(
@@ -841,7 +842,7 @@ class NameSessionRuntime(LaunchRepeatRuntime):
                     "pane_id": origin.pane_id,
                     "terminal_id": origin.terminal_id,
                 },
-                "expected_backing_label": origin.label + "-Agents",
+                "expected_backing_label": expected_backing_label(origin.label),
                 "expected_origin_tab_id": origin.tab_id,
                 "expected_workspace_id": W,
             }
@@ -1040,12 +1041,12 @@ class NameSessionRuntime(LaunchRepeatRuntime):
                 and item["pane"].get("tab_id") == item["tab_id"]
             )
             final_checks[f"{key}_backing_tab_label"] = (
-                item["backing_tab"].get("label") == origin.label + "-Agents"
+                item["backing_tab"].get("label") == expected_backing_label(origin.label)
                 and item["backing_tab"].get("tab_id") == item["tab_id"]
                 and item["backing_tab"].get("workspace_id") == W
             )
             final_checks[f"{key}_tab_list_label"] = bool(
-                tab_entry and tab_entry.get("label") == origin.label + "-Agents"
+                tab_entry and tab_entry.get("label") == expected_backing_label(origin.label)
             )
             final_checks[f"{key}_pane_in_tab"] = any(
                 pane.get("pane_id") == item["pane_id"]

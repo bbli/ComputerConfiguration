@@ -45,8 +45,14 @@ arbitrary process launcher or machine-protocol proxy.
 ## Placement and selection
 
 Origin is your **current Herdr tab identity**, not its cwd or label. Each origin
-has one positively owned visible `<origin-label>-Agents` tab in the same
-workspace. Repeated launches create new panes and independent agents there.
+has one positively owned visible `<first 20%>...<last 20%>` tab in the same
+workspace, with no `-Agents` suffix. The middle approximately 60% of the origin
+label is replaced by literal `...`; each retained end is rounded down to whole
+Unicode code points, with a minimum of one per end. For example,
+`ComputerConfiguration` becomes `Comp...tion` and `Review` becomes `R...w`.
+The marker is always present, even when a short name cannot be made shorter:
+`AB` becomes `A...B`, a single character becomes `A...`, and an empty label becomes
+`...`. Repeated launches create new panes and independent agents there.
 Unrelated equal-label tabs are not borrowed. Explicit renames of the origin
 update the backing label; manual backing renames are corrected. hp-owned backing
 tabs are eventually moved after ordinary tabs, preserving each group's order.

@@ -15,6 +15,7 @@ import time
 from pathlib import Path
 from typing import Any
 
+from tests.hp.label_support import expected_backing_label
 from tests.hp.place_a_support import (
     Deadline,
     EventsSubscription,
@@ -207,7 +208,7 @@ class CollisionRuntime(LaunchRepeatRuntime):
         return snap
 
     def create_unrelated_user_tab(self, origin) -> dict[str, Any]:
-        label = origin.label + "-Agents"
+        label = expected_backing_label(origin.label)
         created = self.session_command(
             "collision-u-create",
             [
@@ -683,7 +684,7 @@ class CollisionRuntime(LaunchRepeatRuntime):
             ),
             "u_distinct_tab": U != O,
             "u_same_workspace": final_u_tab.get("workspace_id") == W,
-            "u_exact_label": final_u_tab.get("label") == origin.label + "-Agents",
+            "u_exact_label": final_u_tab.get("label") == expected_backing_label(origin.label),
             "u_pane_identity": bool(
                 u.get("pane_id") == PU
                 and u.get("terminal_id")
@@ -721,7 +722,7 @@ class CollisionRuntime(LaunchRepeatRuntime):
         stage3 = {
             "tb_distinct_from_u": TB != U,
             "tb_workspace": final_tb.get("workspace_id") == W,
-            "tb_exact_label": final_tb.get("label") == origin.label + "-Agents",
+            "tb_exact_label": final_tb.get("label") == expected_backing_label(origin.label),
             "tb_in_tab_list": TB in [tab.get("tab_id") for tab in final_tabs],
             "pb_belongs_tb_w": bool(
                 final_pb.get("pane_id") == PB
@@ -761,7 +762,7 @@ class CollisionRuntime(LaunchRepeatRuntime):
             "u_tab_same": bool(
                 final_u_tab.get("tab_id") == U
                 and final_u_tab.get("workspace_id") == W
-                and final_u_tab.get("label") == origin.label + "-Agents"
+                and final_u_tab.get("label") == expected_backing_label(origin.label)
                 and U in [tab.get("tab_id") for tab in final_tabs]
             ),
             "u_panes_exact": final_u_panes == baseline_panes,

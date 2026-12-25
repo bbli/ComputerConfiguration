@@ -7,6 +7,7 @@ import uuid
 from pathlib import Path
 
 from .herdr import Herdr, HpError, socket_path
+from .labels import backing_tab_label
 from .state import SessionStore, private_directory, process_matches, read_json, validate_dedicated_pane, validate_live_run, wait_json, write_json
 from .supervisor import application_environment
 
@@ -17,7 +18,7 @@ HELP = """Usage:
   hp help                               Show this wrapper help
   hp -- [literal pi arguments...]       Escape a leading wrapper word
 
-Agents live in the same workspace's <origin-label>-Agents tab.
+Agents live in the same workspace's <first 20%>...<last 20%> tab.
 Ctrl+B then q: detach locally. Ctrl+B twice: send one Ctrl+B.
 Ctrl+C/Ctrl+D belong to the agent. Closing your editor does not stop it.
 Interactive terminals only; use native pi for print/json/rpc/help/maintenance.
@@ -132,7 +133,7 @@ def launch_run(store, context, request):
                     from .reconcile import owned_backings
                     if run["origin_tab_id"] in owned_backings(store, api):
                         backing = association["tab_id"]
-            layout = api.call("layout.apply", workspace_id=run["workspace_id"], tab_label=context["origin_label"] + "-Agents", focus=False, root={"type": "pane", "command": run["command"], "cwd": run["cwd"], "label": run["name"]})["layout"]
+            layout = api.call("layout.apply", workspace_id=run["workspace_id"], tab_label=backing_tab_label(context["origin_label"]), focus=False, root={"type": "pane", "command": run["command"], "cwd": run["cwd"], "label": run["name"]})["layout"]
             pane = api.pane(layout["root"]["pane_id"])
             # First save resource identities before attempting any subsequent
             # move, so a lost response is reported with known source identity.

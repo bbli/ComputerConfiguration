@@ -18,6 +18,7 @@ import time
 from pathlib import Path
 from typing import Any
 
+from tests.hp.label_support import expected_backing_label
 from tests.hp.place_a_support import (
     Deadline,
     Origin,
@@ -395,7 +396,7 @@ class CliPiRuntimeMixin:
         final_origin_matches, final_backing_matches = [], []
         for line in final["outer_ansi"].splitlines():
             final_origin_matches.extend(_sgr_style(line, origin.label))
-            final_backing_matches.extend(_sgr_style(line, origin.label + "-Agents"))
+            final_backing_matches.extend(_sgr_style(line, expected_backing_label(origin.label)))
         base_style = base_matches[0]["style"] if base_matches else None
         final_origin_style = final_origin_matches[0]["style"] if final_origin_matches else None
         final_backing_style = final_backing_matches[0]["style"] if final_backing_matches else None
@@ -436,8 +437,8 @@ class CliPiRuntimeMixin:
             "pane_terminal_matches": backing_pane.get("terminal_id") == run.get("terminal_id"),
             "tab_workspace_matches": backing_tab.get("workspace_id") == W,
             "tab_in_workspace_list": B in tab_ids,
-            "tab_label_exact": backing_tab.get("label") == origin.label + "-Agents",
-            "visible_outer_contains_label": (origin.label + "-Agents") in strip_ansi(final["outer"]),
+            "tab_label_exact": backing_tab.get("label") == expected_backing_label(origin.label),
+            "visible_outer_contains_label": expected_backing_label(origin.label) in strip_ansi(final["outer"]),
             "pane_process_supervisor_matches": backing_process.get("shell_pid") == ready["supervisor"]["pid"],
             "layout_command_matches": bool(leaf and leaf.get("command") == run.get("command")),
             "child_live": _live_process(ready["child"]["pid"], ready["child"]["start"]),

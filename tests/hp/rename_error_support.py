@@ -28,7 +28,7 @@ class RenameErrorRuntime(RenameBackingRuntime):
     def __init__(self, repo_root: Path, capture_dir: Path):
         super().__init__(repo_root, capture_dir)
         self.final_origin_label = "Final"
-        self.final_backing_label = "Final-Agents"
+        self.final_backing_label = "F...l"
         self.moved_socket = self.private / "fault-herdr-server.sock"
         self.fault_state: dict[str, Any] = {}
 
@@ -301,7 +301,7 @@ class RenameErrorRuntime(RenameBackingRuntime):
                 return result
             deadline.sleep(0.1)
         raise AssertionError(
-            f"same helper/server did not recover current Final-Agents with healthy status after failure: origin={last_origin} backing={last_backing} status={last_status}"
+            f"same helper/server did not recover current F...l with healthy status after failure: origin={last_origin} backing={last_backing} status={last_status}"
         )
 
     def capture_recovery_outcome(self, origin, state: dict[str, Any], baseline: dict[str, Any], record: dict[str, Any], u: dict[str, Any], fault: dict[str, Any], recovered: dict[str, Any]) -> dict[str, Any]:
