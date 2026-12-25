@@ -1,10 +1,11 @@
-"""DEFAULT-NATIVE: bare hp invokes caller-PATH pi with an empty agent argv."""
+"""DEFAULT-NATIVE: explicit hp run pi invokes native pi with empty argv."""
 from __future__ import annotations
 
 import hashlib
 import json
 import os
 import stat
+import shlex
 import subprocess
 from pathlib import Path
 from typing import Any
@@ -48,6 +49,11 @@ class DefaultNativeRuntimeMixin(CliPiRuntimeMixin):
             settings = root / "settings.json"
             settings.write_text(json.dumps(sentinel, sort_keys=True) + "\n", encoding="utf-8")
             settings.chmod(0o600)
+
+    def build_hp_command(self) -> str:
+        command = shlex.join([self.hp_bin, "run", "pi"])
+        self.save("intended-argv.json", "[]\n")
+        return command
 
     def _write_cli_identity(self) -> None:
         identity_path = self.out / "source-identity.json"
@@ -132,7 +138,7 @@ class DefaultNativeRuntimeMixin(CliPiRuntimeMixin):
         }
         self.save("native-config-comparison.json", json.dumps(comparison, indent=2) + "\n")
         if changed:
-            raise AssertionError("DEFAULT-NATIVE private configuration changed during bare hp launch")
+            raise AssertionError("DEFAULT-NATIVE private configuration changed during explicit native pi launch")
         return comparison
 
     def compare_repo_source(self, before: dict[str, Any], after: dict[str, Any]) -> dict[str, Any]:

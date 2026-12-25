@@ -1,8 +1,9 @@
 """CLI-PI: default hp invocation forwards ordered pi argv and caller cwd.
 
 Real clean Neovim runs in an owned original-Herdr-TUI origin. The caller PATH
-resolves a private controlled executable named pi, which records its actual
-kernel startup facts and stays interactive. This is an external fixture, not
+resolves private controlled Lite/pi executables. Lite records its handoff and
+execs pi, which records its kernel startup facts and stays interactive. These
+are external fixtures, not
 hp instrumentation; hp's process spawning, PTY attachment and focus behavior
 remain the real candidate under test.
 """
@@ -19,6 +20,7 @@ from pathlib import Path
 from typing import Any
 
 from tests.hp.label_support import expected_backing_label
+from tests.hp.lite_support import install_lite_fixture
 from tests.hp.place_a_support import (
     Deadline,
     Origin,
@@ -45,6 +47,7 @@ class CliPiRuntimeMixin:
         self.operand.write_text("CLI-PI relative file operand\n", encoding="utf-8")
         self.caller_bin = self.private / "caller-bin"
         self.caller_bin.mkdir(mode=0o700)
+        self.fixture_lite = install_lite_fixture(self.caller_bin)
         self.records = self.private / "records"
         self.records.mkdir(mode=0o700)
         self.decoy_bin = self.private / "decoy-bin"
@@ -307,6 +310,7 @@ class CliPiRuntimeMixin:
             "hp_child_matches": child.get("pid") == pid and str(child.get("start")) == start,
             "expected_cwd": str(self.cwd),
             "expected_fixture_pi": str(self.fixture_pi),
+            "hp_kind": self.hp_state["run"].get("kind"),
             "decoy_invoked": self.decoy_invoked.exists(),
             "sentinel_exists": self.sentinel.exists(),
             "token_in_argv": self.token in json.dumps(self.argsv),
@@ -327,6 +331,7 @@ class CliPiRuntimeMixin:
                 record.get("stderr_isatty") is True,
                 record.get("script") == str(self.fixture_pi),
                 facts["hp_child_matches"],
+                facts["hp_kind"] == self.fixture_pi.name,
                 not facts["decoy_invoked"],
                 not facts["sentinel_exists"],
                 not facts["token_in_argv"],

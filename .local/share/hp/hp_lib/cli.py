@@ -12,7 +12,7 @@ from .state import SessionStore, private_directory, process_matches, read_json, 
 from .supervisor import application_environment
 
 HELP = """Usage:
-  hp [pi arguments...]                  Launch pi; attach here
+  hp [pi arguments...]                  Launch pi through lite; attach here
   hp run <agent-executable> [args...]    Launch an explicitly selected coding agent
   hp attach                             Reattach a live run from this origin tab
   hp help                               Show this wrapper help
@@ -21,7 +21,8 @@ HELP = """Usage:
 Agents live in the same workspace's <first 20%>...<last 20%> tab.
 Ctrl+B then q: detach locally. Ctrl+B twice: send one Ctrl+B.
 Ctrl+C/Ctrl+D belong to the agent. Closing your editor does not stop it.
-Interactive terminals only; use native pi for print/json/rpc/help/maintenance.
+Interactive terminals only; use lite pi for print/json/rpc/help/maintenance.
+Default launches require lite and pi on caller PATH; hp run pi bypasses lite.
 Requires original Herdr TUI, Linux, and Python 3.
 """
 PI_VALUES = set("--provider --model --api-key --system-prompt --append-system-prompt --name -n --session --session-id --fork --session-dir --models --tools -t --exclude-tools -xt --thinking --extension -e --skill --prompt-template --theme".split())
@@ -29,7 +30,7 @@ PI_VALUES = set("--provider --model --api-key --system-prompt --append-system-pr
 
 def parse_request(argv):
     if argv and argv[0] == "--":
-        return {"action": "launch", "executable": "pi", "argv": argv[1:]}
+        return {"action": "launch", "executable": "lite", "argv": ["pi", *argv[1:]]}
     if argv and argv[0] in ("attach", "help"):
         if len(argv) != 1:
             raise HpError(f"usage: hp {argv[0]}", 2)
@@ -38,7 +39,7 @@ def parse_request(argv):
         if len(argv) < 2 or not argv[1]:
             raise HpError("usage: hp run <agent-executable> [arguments...]", 2)
         return {"action": "launch", "executable": argv[1], "argv": argv[2:]}
-    return {"action": "launch", "executable": "pi", "argv": argv}
+    return {"action": "launch", "executable": "lite", "argv": ["pi", *argv]}
 
 
 def classify_pi(argv):
@@ -74,9 +75,25 @@ def classify_pi(argv):
 
 def preflight(request):
     if request["action"] == "launch":
-        request["is_pi"] = Path(request["executable"]).name == "pi"
+        # Agent identity is separate from the executable doing provider setup.
+        # Recognize only the explicit `lite pi` form, not arbitrary shell text
+        # or pi-looking arguments to other executables.
+        wrapped_pi = Path(request["executable"]).name == "lite" and request["argv"][:1] == ["pi"]
+        request["is_pi"] = Path(request["executable"]).name == "pi" or wrapped_pi
         if request["is_pi"]:
-            classify_pi(request["argv"])
+            pi_argv = request["argv"]
+            if wrapped_pi:
+                # Click consumes Lite's own flag and first `--` separator;
+                # classify the arguments pi receives, without rewriting launch
+                # argv. Tokens after the separator are literal forwarded args.
+                pi_argv = []
+                lite_options = True
+                for arg in request["argv"][1:]:
+                    if lite_options and arg == "--":
+                        lite_options = False
+                    elif not (lite_options and arg == "--skip-verify"):
+                        pi_argv.append(arg)
+            classify_pi(pi_argv)
     if not os.isatty(0) or not os.isatty(1):
         raise HpError("hp requires terminal stdin and stdout; use native pi for streams")
     if sys.platform != "linux":
@@ -93,6 +110,13 @@ def preflight(request):
         executable = shutil.which(request["executable"])
         if not executable or not os.path.isfile(executable) or not os.access(executable, os.X_OK):
             raise HpError(f"agent executable unavailable: {request['executable']}")
+        # Lite resolves pi itself using the retained caller PATH. Check that
+        # dependency before creating any backing resources; never silently
+        # bypass the provider launcher when either executable is missing.
+        if wrapped_pi:
+            pi = shutil.which("pi")
+            if not pi or not os.path.isfile(pi) or not os.access(pi, os.X_OK):
+                raise HpError("agent executable unavailable: pi (required by lite pi)")
         request["executable"] = os.path.abspath(executable)
         request["environment"] = application_environment(os.environ)
     path = socket_path(os.environ)

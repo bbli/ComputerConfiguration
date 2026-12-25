@@ -1,4 +1,4 @@
-"""DEFAULT-NATIVE: bare hp invokes caller-PATH pi with empty agent argv."""
+"""DEFAULT-NATIVE: explicit hp run pi invokes native pi with empty argv."""
 from __future__ import annotations
 
 import json
@@ -21,7 +21,7 @@ class DefaultNativeRuntime(DefaultNativeRuntimeMixin, PlaceARuntime):
 
 
 class TestDefaultNative(unittest.TestCase):
-    def test_bare_hp_invokes_pi_with_empty_argv(self):
+    def test_explicit_native_pi_with_empty_argv(self):
         capture_value = os.environ.get("VERIFICATION_CAPTURE_DIR") or os.environ.get("CAPTURE_DIR")
         if not capture_value:
             raise RuntimeError("harness did not supply VERIFICATION_CAPTURE_DIR/CAPTURE_DIR")
@@ -59,6 +59,7 @@ class TestDefaultNative(unittest.TestCase):
             record = runtime.wait_fixture_record()
             runtime.observe_actual_invocation(origin, record)
             runtime.verify_child_process_binding(origin, record)
+            self.assertFalse(list(runtime.records.glob("lite-*.json")), "native pi must bypass Lite")
 
             config_after = runtime.native_config_snapshot()
             runtime.save("native-config-after.json", json.dumps(config_after, indent=2) + "\n")

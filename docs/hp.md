@@ -10,6 +10,7 @@ client; it does not terminate an established backing agent.
 - Linux, Python 3.9+, original Herdr TUI with public `layout.apply`, `pane.move`,
   event subscriptions, and `terminal session control` (source baseline: 0.9.5).
 - `herdr` and the selected agent executable on the invoking shell's `PATH`.
+  Default pi launches additionally require both `lite` and `pi`.
 - Invocation inside a managed Herdr pane, with terminal stdin and stdout.
 
 The repository's stow layout provides `.local/bin/hp` and
@@ -26,17 +27,33 @@ sourcing it.
 ## Commands
 
 ```sh
-hp                              # pi, with native pi defaults
-hp --provider NAME --model MODEL # all agent arguments remain ordered values
+hp                              # lite pi, with Lite's provider setup
+hp --provider NAME --model MODEL # forwarded to lite pi as ordered values
 hp 'Inspect @HERDER.md; do not edit'
+hp run lite pi ARGUMENTS         # explicit Lite launch; still identified as pi
+hp run pi ARGUMENTS              # native pi; deliberately bypass Lite
 hp run /path/to/codex ARGUMENTS   # exact executable, not a shell alias/function
 hp -- attach                    # literal pi prompt "attach", not wrapper command
 hp attach                       # reconnect to a live run from this origin tab
 hp help                         # wrapper usage; works without a TTY or Herdr
 ```
 
-There is no `hp start`, `hp result`, or automatic reconnect. Native pi handles
-print/json/rpc, help/version/export, and configuration/package maintenance;
+Bare `hp` and `hp -- ...` launch `lite pi` using the caller's exported PATH.
+Lite prepares credentials and the proxy model configuration before handing off
+in the same original child process on Linux. No shell alias/function is used,
+no model is hard-coded, and missing Lite/pi binaries fail preflight rather than
+silently falling back to native pi. `hp run pi ...` keeps native launch behavior;
+other explicitly selected executables are unchanged.
+
+Both default launches and the explicit `hp run lite pi ...` form retain logical
+agent kind `pi`, pi-specific mode validation, and final resume-hint capture.
+The explicit form recognizes an executable whose basename is `lite` followed
+immediately by `pi`; arbitrary wrapper commands are not inferred. Lite's
+`--skip-verify` flag and first `--` separator are accounted for during validation
+but launch arguments are not rewritten. Lite's own option parsing still applies.
+
+There is no `hp start`, `hp result`, or automatic reconnect. Use `lite pi` outside
+hp for print/json/rpc, help/version/export, and configuration/package maintenance;
 hp rejects those requests before creating backing resources. Known pi options'
 values are distinguished from flags; unknown extension option arities are not
 generically inferred. This is an interactive coding-agent wrapper, not an
@@ -95,7 +112,15 @@ A new agent gets the caller's exported application environment, including
 absences, exact argument values, and cwd. Origin/outer terminal and nesting
 markers are excluded; the backing supplies its actual Herdr/PTY identity.
 Secret-bearing environment values are transferred through private state, never
-Herdr command argv. Later attachment does not change the original environment.
+Herdr command argv. Lite can then add its provider credentials/configuration in
+the backing child. Later attachment does not change the original environment or
+rerun Lite setup.
+
+The inner PTY session is outside Herdr's ordinary outer-pane foreground-process
+scan. hp therefore explicitly reports logical agent kind `pi` (not `lite`) with
+state `unknown` and assigns its `hp-N` name. This preserves identity but does not
+promise automatic idle/working lifecycle detection; the existing authoritative
+`unknown` report behavior is unchanged.
 
 A dedicated supervisor owns the original agent under PTYs and captures stdout
 separately from stderr. After actual original-process exit **and stdout capture
