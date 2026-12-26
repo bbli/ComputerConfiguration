@@ -13,6 +13,12 @@ from hp_lib.herdr import HpError
 from hp_lib.state import read_json
 
 
+DEFAULT_PI_ARGS = [
+    "--provider", "litellm",
+    "--model", "litellm/gpt-6.1-sol-claude-compatible[1m]",
+]
+
+
 class TestLiteRequest(unittest.TestCase):
     def test_default_and_literal_launches_select_lite_pi(self):
         for args, forwarded in [([], []), (["--", "attach"], ["attach"]),
@@ -20,8 +26,22 @@ class TestLiteRequest(unittest.TestCase):
                                  ["--model", "model[1m]", "prompt with spaces"])]:
             with self.subTest(args=args):
                 self.assertEqual(cli.parse_request(args), {
-                    "action": "launch", "executable": "lite", "argv": ["pi", *forwarded],
+                    "action": "launch", "executable": "lite", "argv": ["pi", *DEFAULT_PI_ARGS, *forwarded],
                 })
+
+    def test_defaults_precede_user_overrides_without_modifying_input(self):
+        args = ["--provider", "other", "--model", "other/model", "prompt"]
+        original = list(args)
+        request = cli.parse_request(args)
+        self.assertEqual(request["argv"], ["pi", *DEFAULT_PI_ARGS, *original])
+        self.assertEqual(args, original)
+
+    def test_default_maintenance_commands_rejected_before_adding_defaults(self):
+        for command in ("config", "install", "remove", "update", "list"):
+            for prefix in ([], ["--"]):
+                with self.subTest(command=command, prefix=prefix):
+                    with self.assertRaisesRegex(HpError, "maintenance is not interactive"):
+                        cli.parse_request([*prefix, command, "package"])
 
     def test_reserved_actions_and_explicit_executables_stay_explicit(self):
         self.assertEqual(cli.parse_request(["attach"]), {"action": "attach"})
@@ -68,7 +88,7 @@ class TestLitePreflight(unittest.TestCase):
         cli.preflight(request)
         self.assertTrue(request["is_pi"])
         self.assertEqual(request["executable"], str(self.bin / "lite"))
-        self.assertEqual(request["argv"], ["pi", *argv])
+        self.assertEqual(request["argv"], ["pi", *DEFAULT_PI_ARGS, *argv])
         self.assertEqual(request["environment"]["PATH"], str(self.bin))
         self.assertEqual(request["environment"]["LITELLM_PROXY_API_KEY"], "dummy-test-key")
         self.assertNotIn("HERDR_PANE_ID", request["environment"])
@@ -125,7 +145,7 @@ class TestLitePreflight(unittest.TestCase):
         request = cli.parse_request(["--system-prompt", "--print", "--model", "rpc"])
         cli.preflight(request)
         self.assertTrue(request["is_pi"])
-        self.assertEqual(request["argv"], ["pi", "--system-prompt", "--print", "--model", "rpc"])
+        self.assertEqual(request["argv"], ["pi", *DEFAULT_PI_ARGS, "--system-prompt", "--print", "--model", "rpc"])
 
     def test_attach_does_not_resolve_lite_or_pi(self):
         (self.bin / "lite").unlink()
@@ -146,7 +166,7 @@ class TestLitePreflight(unittest.TestCase):
         self.assertEqual(run["kind"], "pi")
         retained = read_json(run_path / "request.json")
         self.assertEqual(retained["executable"], str(self.bin / "lite"))
-        self.assertEqual(retained["argv"], ["pi"])
+        self.assertEqual(retained["argv"], ["pi", *DEFAULT_PI_ARGS])
         self.assertTrue(retained["is_pi"])
         self.assertNotIn("dummy-test-key", str(run["command"]))
 

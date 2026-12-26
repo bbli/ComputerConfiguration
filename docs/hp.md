@@ -27,7 +27,7 @@ sourcing it.
 ## Commands
 
 ```sh
-hp                              # lite pi, with Lite's provider setup
+hp                              # lite pi, with the same provider/model as fish mp
 hp --provider NAME --model MODEL # forwarded to lite pi as ordered values
 hp 'Inspect @HERDER.md; do not edit'
 hp run lite pi ARGUMENTS         # explicit Lite launch; still identified as pi
@@ -38,12 +38,17 @@ hp attach                       # reconnect to a live run from this origin tab
 hp help                         # wrapper usage; works without a TTY or Herdr
 ```
 
-Bare `hp` and `hp -- ...` launch `lite pi` using the caller's exported PATH.
+Bare `hp` and `hp -- ...` launch `lite pi` using the caller's exported PATH,
+with `--provider litellm --model 'litellm/gpt-6.1-sol-claude-compatible[1m]'`
+as defaults matching the fish `mp` function. These defaults precede your
+arguments; override them with `--provider NAME --model MODEL` (separate option
+and value tokens). hp does not source fish configuration at runtime.
 Lite prepares credentials and the proxy model configuration before handing off
 in the same original child process on Linux. No shell alias/function is used,
-no model is hard-coded, and missing Lite/pi binaries fail preflight rather than
-silently falling back to native pi. `hp run pi ...` keeps native launch behavior;
-other explicitly selected executables are unchanged.
+and missing Lite/pi binaries fail preflight rather than silently falling back
+to native pi. Explicit `hp run ...` commands do not receive these defaults:
+`hp run pi ...` keeps native launch behavior, and other explicitly selected
+executables are unchanged.
 
 Both default launches and the explicit `hp run lite pi ...` form retain logical
 agent kind `pi`, pi-specific mode validation, and final resume-hint capture.
@@ -62,14 +67,11 @@ arbitrary process launcher or machine-protocol proxy.
 ## Placement and selection
 
 Origin is your **current Herdr tab identity**, not its cwd or label. Each origin
-has one positively owned visible `<first 20%>...<last 20%>` tab in the same
-workspace, with no `-Agents` suffix. The middle approximately 60% of the origin
-label is replaced by literal `...`; each retained end is rounded down to whole
-Unicode code points, with a minimum of one per end. For example,
-`ComputerConfiguration` becomes `Comp...tion` and `Review` becomes `R...w`.
-The marker is always present, even when a short name cannot be made shorter:
-`AB` becomes `A...B`, a single character becomes `A...`, and an empty label becomes
-`...`. Repeated launches create new panes and independent agents there.
+has one positively owned visible `[origin tab name]` tab in the same
+workspace, with no `-Agents` suffix. The full origin label is preserved and
+surrounded by square brackets. For example, `ComputerConfiguration` becomes
+`[ComputerConfiguration]` and `Review` becomes `[Review]`. Empty labels become
+`[]`. Repeated launches create new panes and independent agents there.
 Unrelated equal-label tabs are not borrowed. Explicit renames of the origin
 update the backing label; manual backing renames are corrected. hp-owned backing
 tabs are eventually moved after ordinary tabs, preserving each group's order.

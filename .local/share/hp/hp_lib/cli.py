@@ -19,20 +19,26 @@ HELP = """Usage:
   hp help                               Show this wrapper help
   hp -- [literal pi arguments...]       Escape a leading wrapper word
 
-Agents live in the same workspace's <first 20%>...<last 20%> tab.
+Agents live in the same workspace's [origin tab name] tab.
 No hp detach shortcut; hp attach takes over a live run from this origin tab.
 Ctrl+B/F12 pass through in terminal-input mode.
 Ctrl+C/Ctrl+D belong to the agent. Closing your editor does not stop it.
 Interactive terminals only; use lite pi for print/json/rpc/help/maintenance.
+Default: litellm / litellm/gpt-6.1-sol-claude-compatible[1m] (same as fish mp).
+Override with --provider NAME --model MODEL; hp run commands remain explicit.
 Default launches require lite and pi on caller PATH; hp run pi bypasses lite.
 Requires original Herdr TUI, Linux, and Python 3.
 """
+DEFAULT_PI_ARGS = (
+    "--provider", "litellm",
+    "--model", "litellm/gpt-6.1-sol-claude-compatible[1m]",
+)
 PI_VALUES = set("--provider --model --api-key --system-prompt --append-system-prompt --name -n --session --session-id --fork --session-dir --models --tools -t --exclude-tools -xt --thinking --extension -e --skill --prompt-template --theme".split())
 
 
 def parse_request(argv):
     if argv and argv[0] == "--":
-        return {"action": "launch", "executable": "lite", "argv": ["pi", *argv[1:]]}
+        return default_pi_request(argv[1:])
     if argv and argv[0] in ("attach", "help"):
         if len(argv) != 1:
             raise HpError(f"usage: hp {argv[0]}", 2)
@@ -41,7 +47,14 @@ def parse_request(argv):
         if len(argv) < 2 or not argv[1]:
             raise HpError("usage: hp run <agent-executable> [arguments...]", 2)
         return {"action": "launch", "executable": argv[1], "argv": argv[2:]}
-    return {"action": "launch", "executable": "lite", "argv": ["pi", *argv]}
+    return default_pi_request(argv)
+
+
+def default_pi_request(argv):
+    # Validate before adding options so leading maintenance commands stay visible.
+    classify_pi(argv)
+    # Like fish's mp: later user flags override the provider/model defaults.
+    return {"action": "launch", "executable": "lite", "argv": ["pi", *DEFAULT_PI_ARGS, *argv]}
 
 
 def classify_pi(argv):

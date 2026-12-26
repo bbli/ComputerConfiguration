@@ -96,7 +96,7 @@ class RenameBackingRuntime(RenameOriginRuntime):
     def __init__(self, repo_root: Path, capture_dir: Path):
         super().__init__(repo_root, capture_dir)
         self.review_origin_label = "Review"
-        self.review_backing_label = "R...w"
+        self.review_backing_label = "[Review]"
         self.user_suffix_label = "User-Agents"
 
     def _write_identity(self) -> None:
@@ -569,7 +569,7 @@ class RenameBackingRuntime(RenameOriginRuntime):
                 self.save("stage3-first-corrected.json", json.dumps(first_corrected, indent=2, default=str) + "\n")
                 return first_corrected
             deadline.sleep(0.1)
-        raise AssertionError(f"owned backing B was not restored to R...w with healthy reconciliation within 30s: B={backing}")
+        raise AssertionError(f"owned backing B was not restored to [Review] with healthy reconciliation within 30s: B={backing}")
 
     def capture_corrected_outcome(self, origin, state: dict[str, Any], baseline: dict[str, Any], record: dict[str, Any], u: dict[str, Any], corrected: dict[str, Any]) -> dict[str, Any]:
         run, ready, controller = state["run"], state["ready"], state["controller"]
