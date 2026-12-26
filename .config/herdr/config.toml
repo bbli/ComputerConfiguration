@@ -21,6 +21,9 @@ focus_agent = "prefix+1..9"
 [ui.toast]
 delivery = "system"
 
+[ui.toast.herdr]
+position = "top-right"
+
 [theme]
 name = "dracula"
 auto_switch = false
