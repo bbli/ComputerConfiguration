@@ -12,6 +12,7 @@ import time
 from pathlib import Path
 
 from .herdr import Herdr, HpError
+from .output import OutputRelay
 from .state import process_identity, read_json, wait_json, write_json
 from .terminal import resize_pty, terminal_size, write_all
 
@@ -51,7 +52,7 @@ def resume_hint(stdout_tail, is_pi):
 def spawn_agent(request, config):
     stdout_master, stdout_slave = pty.openpty()
     stderr_master, stderr_slave = pty.openpty()
-    cols, rows = terminal_size()
+    cols, rows = request.get("size") or terminal_size()
     resize_pty(stdout_master, cols, rows)
     resize_pty(stderr_master, cols, rows)
 
@@ -70,7 +71,7 @@ def spawn_agent(request, config):
     return child, stdout_master, stderr_master
 
 
-def relay_agent(child, stdout_master, stderr_master, run_path):
+def relay_agent(child, stdout_master, stderr_master, run_path, output=None, initial_size=None):
     """Wait and drain are distinct: child exit does not imply PTY EOF."""
     selector = selectors.DefaultSelector()
     selector.register(0, selectors.EVENT_READ, "input")
@@ -79,18 +80,20 @@ def relay_agent(child, stdout_master, stderr_master, run_path):
     output_fds = {stdout_master, stderr_master}
     tail = bytearray()
     stopping = None
-    size = None
+    size = initial_size
     last_output = time.monotonic()
     exited_at = None
     try:
         while child.poll() is None or output_fds:
+            if output:
+                output.service()
             if child.poll() is not None:
                 if exited_at is None:
                     exited_at = time.monotonic()
                 # Original process writes precede its observed exit. Drain the
                 # queued PTY bytes after reap, not an unrelated descendant's
                 # lifetime: inherited slave handles may never produce EOF.
-                if time.monotonic() - max(exited_at, last_output) >= 0.3:
+                if not (output and output.paused) and time.monotonic() - max(exited_at, last_output) >= 0.3:
                     break
             if read_json(run_path / "stop.json") and child.poll() is None:
                 if stopping is None:
@@ -98,12 +101,23 @@ def relay_agent(child, stdout_master, stderr_master, run_path):
                     stopping = time.monotonic()
                 elif time.monotonic() - stopping > 3:
                     os.killpg(child.pid, signal.SIGKILL)
+            # Keep initial caller dimensions until first control acquisition;
+            # do not turn backing-layout geometry into a spurious Pi redraw.
             current_size = terminal_size()
-            if current_size != size:
+            if (not output or output.subscribed) and not (output and output.paused) and current_size != size:
                 for fd in output_fds:
                     resize_pty(fd, *current_size)
                 size = current_size
-            for key, _ in selector.select(0.1):
+            if output and output.paused:
+                # Avoid spinning on unread child output during a screen handoff.
+                import select
+                readable, _, _ = select.select([0], [], [], 0.05)
+                events = [(selector.get_key(0), selectors.EVENT_READ)] if readable else []
+            else:
+                events = selector.select(0.1)
+            for key, _ in events:
+                if output and output.paused and key.data != "input":
+                    continue
                 try:
                     data = os.read(key.fd, 65536)
                 except OSError as error:
@@ -115,7 +129,9 @@ def relay_agent(child, stdout_master, stderr_master, run_path):
                     output_fds.discard(key.fd)
                     continue
                 if key.data == "input":
-                    if child.poll() is None and stdout_master in output_fds:
+                    if output:
+                        data = output.backing_input(data)
+                    if data and child.poll() is None and stdout_master in output_fds:
                         try:
                             write_all(stdout_master, data)
                         except OSError as error:
@@ -128,6 +144,8 @@ def relay_agent(child, stdout_master, stderr_master, run_path):
                         if len(tail) > 1024 * 1024:
                             del tail[:-1024 * 1024]
                     write_all(1, data)
+                    if output:
+                        output.publish(data)
         return child.wait(), bytes(tail)
     finally:
         selector.close()
@@ -149,7 +167,9 @@ def supervise(run_path):
     import tty
     tty.setraw(0)
     child = None
+    output = None
     try:
+        output = OutputRelay(run_path, config["id"])
         child, stdout_fd, stderr_fd = spawn_agent(request, config)
         ready = {"supervisor": identity, "child": process_identity(child.pid), "run_id": config["id"]}
         write_json(run_path / "ready.json", ready)
@@ -158,9 +178,10 @@ def supervise(run_path):
             api.call("agent.rename", target=config["pane_id"], name=config["name"])
         except (HpError, OSError) as error:
             write_json(run_path / "presentation-warning.json", {"message": str(error)})
-        code, output = relay_agent(child, stdout_fd, stderr_fd, run_path)
-        result = {"run_id": config["id"], "child": ready["child"], "code": code if code >= 0 else 128 - code, "signal": -code if code < 0 else None, "hint": resume_hint(output, request["is_pi"]), "drained": True}
+        code, stdout_tail = relay_agent(child, stdout_fd, stderr_fd, run_path, output, request.get("size"))
+        result = {"run_id": config["id"], "child": ready["child"], "code": code if code >= 0 else 128 - code, "signal": -code if code < 0 else None, "hint": resume_hint(stdout_tail, request["is_pi"]), "drained": True}
         write_json(run_path / "result.json", result)
+        output.finish(result)
     except Exception as error:
         write_json(run_path / "failure.json", {"message": f"supervisor failed: {type(error).__name__}", "child_admitted": child is not None})
         # Never fabricate completion or automatically kill an established child
@@ -170,4 +191,6 @@ def supervise(run_path):
     while True:
         # Retain dedicated process identity until the CLI verifies and closes
         # the pane; no shell replacement can occupy this supervisor command.
-        time.sleep(1)
+        if output:
+            output.service()
+        time.sleep(0.05)

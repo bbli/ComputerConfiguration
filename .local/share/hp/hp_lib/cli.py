@@ -10,6 +10,7 @@ from .herdr import Herdr, HpError, socket_path
 from .labels import backing_tab_label
 from .state import SessionStore, private_directory, process_matches, read_json, validate_dedicated_pane, validate_live_run, wait_json, write_json
 from .supervisor import application_environment
+from .terminal import terminal_size
 
 HELP = """Usage:
   hp [pi arguments...]                  Launch pi through lite; attach here
@@ -19,7 +20,8 @@ HELP = """Usage:
   hp -- [literal pi arguments...]       Escape a leading wrapper word
 
 Agents live in the same workspace's <first 20%>...<last 20%> tab.
-Ctrl+B then q: detach locally. Ctrl+B twice: send one Ctrl+B.
+No hp detach shortcut; hp attach takes over a live run from this origin tab.
+Ctrl+B/F12 pass through in terminal-input mode.
 Ctrl+C/Ctrl+D belong to the agent. Closing your editor does not stop it.
 Interactive terminals only; use lite pi for print/json/rpc/help/maintenance.
 Default launches require lite and pi on caller PATH; hp run pi bypasses lite.
@@ -119,6 +121,7 @@ def preflight(request):
                 raise HpError("agent executable unavailable: pi (required by lite pi)")
         request["executable"] = os.path.abspath(executable)
         request["environment"] = application_environment(os.environ)
+        request["size"] = terminal_size()
     path = socket_path(os.environ)
     api = Herdr(path)
     pane = api.call("pane.current", caller_pane_id=os.environ["HERDR_PANE_ID"])["pane"]

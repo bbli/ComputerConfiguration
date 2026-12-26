@@ -85,15 +85,32 @@ never falls back to a replacement occupant or another origin's agent.
 
 ## Client keys and takeover
 
-With the agreed outer Herdr prefix **Ctrl+Q**, and Neovim terminal-input mode:
+hp has no dedicated detach shortcut and installs no Herdr key-injection binding.
+In Neovim terminal-input mode:
 
-- **Ctrl+B then lowercase q:** release only this client; return to its shell.
-- **Ctrl+B twice:** forward one logical Ctrl+B to the agent.
+- **Ctrl+B / F12:** ordinary agent input, forwarded once; no prefix or doubling.
 - **Ctrl+C / Ctrl+D:** agent-owned input, not hp detach commands.
 
-Intervening editor/outer keybindings can intercept keys; hp does not rewrite
-those bindings. Bracketed paste is forwarded without interpreting its contents
-as local shortcuts. Outer Herdr departure is not an hp detach request.
+Run `hp attach` in another terminal within the same origin Herdr tab to take over
+the live agent. The displaced client returns to its shell; simply switching
+Neovim buffers does not take over. Bare `hp` or `hp --session ...` starts a new run.
+No Neovim mappings, other-buffer discovery or automatic mode switches are added.
+Intervening editor/outer bindings can still intercept keys. Bracketed paste
+remains opaque. Outer Herdr departure is not an hp detach request.
+
+## Local scrolling
+
+hp delivers ordinary original-agent output to the invoking terminal, rather
+than continually painting Herdr screen frames in an alternate screen. In the
+same Neovim terminal buffer, leave terminal-input mode and use native Ctrl+B or
+Ctrl+u to browse Pi output. Mouse-wheel up/down browses that same local history;
+it can naturally leave terminal-input mode. Return to the bottom and reenter
+terminal-input mode to type to the same agent. No agent restart is involved.
+
+History is bounded by Neovim's scrollback retention and the agent's own
+redraw/clear behavior; it is not an immutable transcript. A later `hp attach`
+restores the same live agent's current screen and subsequent output, not all
+pre-attachment history.
 
 Ordinary attach requests takeover. The displaced hp client reports displacement,
 restores its terminal, and returns success; the same backing agent continues.
@@ -123,10 +140,14 @@ promise automatic idle/working lifecycle detection; the existing authoritative
 `unknown` report behavior is unchanged.
 
 A dedicated supervisor owns the original agent under PTYs and captures stdout
-separately from stderr. After actual original-process exit **and stdout capture
-drain**, hp restores the available client terminal and reprints only an actually
-emitted final pi resume hint. It does not synthesize a missing hint or retrieve
-historical detached results. Quit veto leaves the interaction running.
+separately from stderr, relaying their actually observed merge. Original exit
+and capture drain are distinct from local delivery: an established available
+client consumes the remaining original output before restoring its terminal and
+returning the original status. An actually emitted final pi resume hint arrives
+as part of that output; hp does not synthesize or print a duplicate hint. No
+historical detached results are retrieved. Quit veto leaves interaction running.
+An established output-link failure reports an error and releases only the local
+client, without claiming completion or stopping the live original agent.
 
 Then hp closes only the verified dedicated original pane. Siblings, user shells,
 and the workspace are preserved. Unsafe/failed cleanup warns without overriding
@@ -145,8 +166,16 @@ invalid wrapper grammar `2`.
 ## Implementation boundaries and diagnostics
 
 - Public JSON socket API owns layout/reads/events/focus; public
-  `herdr terminal session control` owns the attachment transport. hp does not
-  implement Herdr's private binary protocol or modify Herdr/pi.
+  `herdr terminal session control` owns input/resize/takeover. A private hp Unix
+  socket delivers sequenced original output and its ordered completion marker.
+  hp does not implement Herdr's private binary protocol or modify Herdr/pi.
+- Initial output is buffered up to 8 MiB until first client acquisition; overflow
+  fails that launch explicitly rather than pretending a suffix is complete.
+  Slow output clients are disconnected, never allowed to block/kill the agent.
+  Reattachment pauses original-output reads, obtains a backing terminal processing
+  acknowledgment, restores one fresh full Herdr frame, then resumes original
+  output. The backing terminal owns automatic terminal-query responses; duplicate
+  responses from local mirroring are not forwarded as application keystrokes.
 - Layout creation starts a dedicated supervisor by exact argv. For later runs,
   its setup pane moves into the owned tab **before the agent-start handoff**.
   No existing layout is replaced, no startup approval is auto-answered.
@@ -157,7 +186,8 @@ invalid wrapper grammar `2`.
   `reconcile-status.json`, `focus-status.json`, and `helper.log` in the session
   state directory expose helper failures independently of editor lifetime.
   Private completed records support live exit delivery/identity only, not a
-  historical-results interface; no full transcript is archived.
+  historical-results interface; no full transcript is archived. The bounded
+  startup queue and live output channel are not a historical-results archive.
 - Herdr server/pane/tab termination and arbitrary agent/extension behavior are
   not prevented. No guarantee across server restart or origin deletion.
 - Dedicated simultaneous-launch, numbering-allocation, and takeover-race tests

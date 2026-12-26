@@ -1,0 +1,283 @@
+#!/usr/bin/env python3
+"""Offline original child for LIFE-LINK-ERROR: live input, bounded flood, post marker."""
+from __future__ import annotations
+
+import argparse
+import base64
+import json
+import os
+import secrets
+import select
+import sys
+import tempfile
+import termios
+import time
+import tty
+from pathlib import Path
+
+HARM_PAYLOAD = "LE_LINK_HARM"
+BULK_BYTES = 14 * 1024 * 1024
+
+
+def identity() -> tuple[int, str]:
+    pid = os.getpid()
+    raw = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8")
+    fields = raw[raw.rfind(") ") + 2 :].split()
+    return pid, fields[19]
+
+
+def atomic_json(path: Path, value: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, temporary = tempfile.mkstemp(prefix=".link-pi-", dir=path.parent)
+    try:
+        os.fchmod(fd, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as stream:
+            json.dump(value, stream, ensure_ascii=False)
+            stream.write("\n")
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary, path)
+    finally:
+        if os.path.exists(temporary):
+            os.unlink(temporary)
+
+
+def append_jsonl(path: Path, value: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+    try:
+        payload = (json.dumps(value, ensure_ascii=False) + "\n").encode("utf-8")
+        if os.write(fd, payload) != len(payload):
+            raise OSError("short fixture journal write")
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def terminal_observation() -> dict:
+    try:
+        size = os.get_terminal_size(0)
+        return {"ok": True, "rows": max(int(size.lines), 8), "cols": max(int(size.columns), 20)}
+    except OSError as error:
+        return {"ok": False, "error": str(error), "rows": None, "cols": None}
+
+
+def write_all(fd: int, data: bytes) -> int:
+    view = memoryview(data)
+    total = 0
+    while view:
+        count = os.write(fd, view)
+        if count <= 0:
+            raise OSError("short fixture stdout write")
+        total += count
+        view = view[count:]
+    return total
+
+
+def read_trigger(path: Path) -> str | None:
+    try:
+        return path.read_text(encoding="utf-8").strip()
+    except FileNotFoundError:
+        return None
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--record", type=Path, required=True)
+    parser.add_argument("--input", type=Path, required=True)
+    parser.add_argument("--emitted", type=Path, required=True)
+    parser.add_argument("--post", type=Path, required=True)
+    parser.add_argument("--bulk-trigger", type=Path, required=True)
+    parser.add_argument("--post-trigger", type=Path, required=True)
+    parser.add_argument("--exit-trigger", type=Path, required=True)
+    args = parser.parse_args()
+    for path in (args.record, args.input, args.emitted, args.post, args.bulk_trigger, args.post_trigger, args.exit_trigger):
+        if not path.is_absolute():
+            parser.error("all fixture paths must be absolute")
+
+    tty.setcbreak(0)
+    attrs = termios.tcgetattr(0)
+    attrs[3] &= ~(termios.ECHO | termios.ECHONL)
+    termios.tcsetattr(0, termios.TCSANOW, attrs)
+    active = termios.tcgetattr(0)
+    echo_disabled = not (active[3] & (termios.ECHO | termios.ECHONL))
+    pid, start = identity()
+    nonce = secrets.token_hex(6)
+    ready_marker = f"LE_LINK_READY_{nonce}"
+    harm_response_marker = f"LE_LINK_HARM_OK_{nonce}"
+    bulk_done_marker = f"LE_LINK_BULK_DONE_{nonce}"
+    post_marker = f"LE_LINK_POST_{nonce}"
+    try:
+        cwd = os.readlink(f"/proc/{pid}/cwd")
+    except OSError:
+        cwd = None
+    size0 = terminal_observation()
+    record = {
+        "pid": pid,
+        "start": start,
+        "nonce": nonce,
+        "argv": sys.argv,
+        "script": sys.argv[0],
+        "cwd": cwd,
+        "stdin_isatty": os.isatty(0),
+        "stdout_isatty": os.isatty(1),
+        "stderr_isatty": os.isatty(2),
+        "echo_disabled": echo_disabled,
+        "echo_flag": bool(active[3] & termios.ECHO),
+        "echonl_flag": bool(active[3] & termios.ECHONL),
+        "lflag": active[3],
+        "size": size0,
+        "rows": size0.get("rows"),
+        "cols": size0.get("cols"),
+        "ready_marker": ready_marker,
+        "harm_payload": HARM_PAYLOAD,
+        "harm_response_marker": harm_response_marker,
+        "bulk_done_marker": bulk_done_marker,
+        "post_marker": post_marker,
+        "bulk_target_bytes": BULK_BYTES,
+        "time": time.time(),
+        "time_ns": time.time_ns(),
+    }
+    if not args.input.exists():
+        fd = os.open(args.input, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        os.close(fd)
+    atomic_json(args.record, record)
+
+    emitted = {
+        "pid": pid,
+        "start": start,
+        "nonce": nonce,
+        "ready_marker": ready_marker,
+        "harm_payload": HARM_PAYLOAD,
+        "harm_response_marker": harm_response_marker,
+        "bulk_done_marker": bulk_done_marker,
+        "post_marker": post_marker,
+        "harm_emitted": False,
+        "harm_received_time_ns": None,
+        "harm_emission_time_ns": None,
+        "bulk_complete": False,
+        "bulk_trigger_token": None,
+        "bulk_trigger_time_ns": None,
+        "bulk_emission_time_ns": None,
+        "bulk_bytes": 0,
+        "bulk_sentinel_bytes": 0,
+        "post_complete": False,
+        "post_trigger_token": None,
+        "post_trigger_time_ns": None,
+        "post_emission_time_ns": None,
+        "exit_triggered": False,
+        "exit_trigger_token": None,
+        "exit_trigger_time_ns": None,
+        "time": time.time(),
+        "time_ns": time.time_ns(),
+    }
+    atomic_json(args.emitted, emitted)
+    atomic_json(args.post, {
+        "pid": pid, "start": start, "nonce": nonce, "post_marker": post_marker,
+        "post_complete": False, "trigger_token": None, "trigger_time_ns": None,
+        "emission_time_ns": None,
+    })
+
+    write_all(1, (ready_marker + "\n").encode("ascii"))
+    received = bytearray()
+    count = 0
+    stdin_open = True
+    while True:
+        exit_token = read_trigger(args.exit_trigger)
+        if exit_token is not None:
+            emitted.update({
+                "exit_triggered": True,
+                "exit_trigger_token": exit_token,
+                "exit_trigger_time_ns": time.time_ns(),
+                "time": time.time(),
+                "time_ns": time.time_ns(),
+            })
+            atomic_json(args.emitted, emitted)
+            return 0
+        post_token = read_trigger(args.post_trigger)
+        if post_token is not None and not emitted["post_complete"]:
+            post_time_ns = time.time_ns()
+            write_all(1, (post_marker + "\n").encode("ascii"))
+            emission_ns = time.time_ns()
+            emitted.update({
+                "post_complete": True,
+                "post_trigger_token": post_token,
+                "post_trigger_time_ns": post_time_ns,
+                "post_emission_time_ns": emission_ns,
+                "time": time.time(),
+                "time_ns": time.time_ns(),
+            })
+            atomic_json(args.emitted, emitted)
+            atomic_json(args.post, {
+                "pid": pid, "start": start, "nonce": nonce, "post_marker": post_marker,
+                "post_complete": True, "trigger_token": post_token,
+                "trigger_time_ns": post_time_ns, "emission_time_ns": emission_ns,
+            })
+        bulk_token = read_trigger(args.bulk_trigger)
+        if bulk_token is not None and not emitted["bulk_complete"]:
+            trigger_ns = time.time_ns()
+            emitted.update({
+                "bulk_trigger_token": bulk_token,
+                "bulk_trigger_time_ns": trigger_ns,
+            })
+            atomic_json(args.emitted, emitted)
+            unit = b"B" * 79 + b"\r"
+            batch = unit * 1024
+            target = BULK_BYTES - len(bulk_done_marker) - 4
+            batches = (target + len(batch) - 1) // len(batch)
+            written = 0
+            for _ in range(batches):
+                written += write_all(1, batch)
+            sentinel = ("\r\n" + bulk_done_marker + "\r\n").encode("ascii")
+            sentinel_written = write_all(1, sentinel)
+            written += sentinel_written
+            emission_ns = time.time_ns()
+            emitted.update({
+                "bulk_complete": True,
+                "bulk_emission_time_ns": emission_ns,
+                "bulk_bytes": written,
+                "bulk_sentinel_bytes": sentinel_written,
+                "time": time.time(),
+                "time_ns": time.time_ns(),
+            })
+            atomic_json(args.emitted, emitted)
+        if stdin_open:
+            readable, _, _ = select.select([0], [], [], 0.05)
+            if not readable:
+                continue
+            data = os.read(0, 4096)
+            if not data:
+                stdin_open = False
+                continue
+            count += 1
+            read_time_ns = time.time_ns()
+            append_jsonl(args.input, {
+                "pid": pid,
+                "start": start,
+                "nonce": nonce,
+                "index": count,
+                "bytes_b64": base64.b64encode(data).decode("ascii"),
+                "byte_length": len(data),
+                "time": time.time(),
+                "time_ns": read_time_ns,
+                "size": terminal_observation(),
+            })
+            received.extend(data)
+            allowed = [HARM_PAYLOAD.encode("ascii") + ending for ending in (b"\n", b"\r", b"\r\n")]
+            if not emitted["harm_emitted"] and bytes(received) in allowed:
+                write_all(1, (harm_response_marker + "\n").encode("ascii"))
+                emission_ns = time.time_ns()
+                emitted.update({
+                    "harm_emitted": True,
+                    "harm_received_time_ns": read_time_ns,
+                    "harm_emission_time_ns": emission_ns,
+                    "time": time.time(),
+                    "time_ns": time.time_ns(),
+                })
+                atomic_json(args.emitted, emitted)
+        else:
+            time.sleep(0.05)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

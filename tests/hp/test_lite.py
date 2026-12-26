@@ -57,6 +57,7 @@ class TestLitePreflight(unittest.TestCase):
             "LITELLM_PROXY_URL": "https://proxy.invalid", "LITELLM_PROXY_API_KEY": "dummy-test-key",
         }, clear=True))
         self.stack.enter_context(patch.object(cli.os, "isatty", return_value=True))
+        self.stack.enter_context(patch.object(cli, "terminal_size", return_value=(100, 30)))
         self.stack.enter_context(patch.object(cli.sys, "platform", "linux"))
         self.stack.enter_context(patch.object(cli, "Herdr", return_value=self.api))
         self.stack.enter_context(patch.object(cli, "socket_path", return_value="/unused/socket"))

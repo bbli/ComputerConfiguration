@@ -3,7 +3,6 @@ import base64
 import contextlib
 import json
 import os
-import re
 import selectors
 import subprocess
 import sys
@@ -11,27 +10,13 @@ import time
 import uuid
 
 from .herdr import HpError, cli_environment
+from .output import connect_output, packet
 from .state import file_lock, process_identity, read_json, validate_live_run, write_json
 from .terminal import InputDecoder, LocalTerminal, terminal_size, write_all
 
 
 def send_control(control, command):
     write_all(control.stdin.fileno(), json.dumps(command).encode() + b"\n")
-
-
-def input_command(data, rows):
-    mouse = re.fullmatch(rb"\x1b\[<(\d+);(\d+);(\d+)([Mm])", data)
-    if mouse:
-        flags, col, row = map(int, mouse.groups()[:3])
-        modifiers = (1 if flags & 4 else 0) | (2 if flags & 8 else 0) | (4 if flags & 16 else 0)
-        if flags & 64:
-            return {"type": "terminal.scroll", "direction": "down" if flags & 1 else "up", "lines": 3, "column": max(col - 1, 0), "row": max(row - 1, 0), "modifiers": modifiers}
-        button = ("left", "middle", "right", "left")[flags & 3]
-        action = "up" if mouse[4] == b"m" else "move" if flags & 32 and flags & 3 == 3 else "drag" if flags & 32 else "down"
-        return {"type": "terminal.mouse", "action": action, "button": button, "column": max(col - 1, 0), "row": max(row - 1, 0), "modifiers": modifiers}
-    if data in (b"\x1b[5~", b"\x1b[6~"):
-        return {"type": "terminal.scroll", "direction": "up" if data == b"\x1b[5~" else "down", "lines": max(rows - 1, 1), "source": "page_key"}
-    return {"type": "terminal.input", "bytes": base64.b64encode(data).decode()}
 
 
 def register_controller(path, context, token):
@@ -70,11 +55,13 @@ def stop_control(control):
         control.stderr.close()
 
 
-def stream_control(store, context, run, control, token, acquisition, session):
+def stream_control(store, context, run, control, token, acquisition, session, output, ready, output_buffer):
+    """One screen baseline, then contiguous original bytes and an ordered end."""
     path = store.run_path(run)
     selector = selectors.DefaultSelector()
     selector.register(control.stdout, selectors.EVENT_READ, "frames")
     selector.register(control.stderr, selectors.EVENT_READ, "errors")
+    selector.register(output, selectors.EVENT_READ, "output")
     selector.register(0, selectors.EVENT_READ, "input")
     decoder = InputDecoder()
     buffer = bytearray()
@@ -83,16 +70,50 @@ def stream_control(store, context, run, control, token, acquisition, session):
     acquired_at = time.monotonic()
     last_input = acquired_at
     size = terminal_size()
+    position = ready["position"]
+
+    def forward(actions):
+        for _, payload in actions:
+            # Local history is Neovim's, not a competing backing scroll view.
+            send_control(control, {"type": "terminal.input", "bytes": base64.b64encode(payload).decode()})
+
+    def consume_output():
+        nonlocal position
+        while b"\n" in output_buffer:
+            line, _, rest = output_buffer.partition(b"\n")
+            output_buffer[:] = rest
+            event = json.loads(line)
+            kind = event["type"]
+            if kind == "displaced" and event.get("run_id") == run["id"]:
+                session["transferred"] = True
+                return "displaced", None, established
+            if kind == "error":
+                raise HpError("original output link failed: " + event["message"])
+            if kind not in ("output", "end") or event.get("position") != position:
+                raise HpError("original output link position invalid; delivery incomplete")
+            if kind == "output":
+                data = base64.b64decode(event["bytes"], validate=True)
+                write_all(1, data)
+                position += len(data)
+            else:
+                result = event["result"]
+                retained = read_json(path / "result.json")
+                original = read_json(path / "ready.json")
+                if (event.get("run_id") != run["id"] or result != retained
+                        or result.get("run_id") != run["id"] or not result.get("drained")
+                        or not original or result.get("child") != original.get("child")):
+                    raise HpError("original result identity/drain invalid")
+                return "exit", result, True
+        return None
+
     try:
         with LocalTerminal():
             while True:
                 result = read_json(path / "result.json")
-                if result:
-                    if result["run_id"] != run["id"] or not result.get("drained"):
-                        raise HpError("original result identity/drain invalid")
-                    if not established:
-                        return "early", result, False
-                    return "exit", result, True
+                if result and not established:
+                    return "early", result, False
+                # Once established, result.json is only capture completion.
+                # The ordered output-end below is local delivery completion.
                 failure = read_json(path / "failure.json")
                 if failure:
                     raise HpError(failure["message"] + "; original completion not established")
@@ -102,24 +123,27 @@ def stream_control(store, context, run, control, token, acquisition, session):
                 if current_size != size:
                     send_control(control, {"type": "terminal.resize", "cols": current_size[0], "rows": current_size[1]})
                     size = current_size
-                if time.monotonic() - last_input > 0.05:
-                    for _, data in decoder.flush_escape():
-                        send_control(control, input_command(data, size[1]))
-                for key, _ in selector.select(0.1):
+                if established:
+                    ending = consume_output()
+                    if ending:
+                        return ending
+                    if time.monotonic() - last_input > 0.05:
+                        forward(decoder.flush_escape())
+                for key, _ in selector.select(0.05):
                     if key.data == "input":
                         data = os.read(0, 65536)
                         if not data:
                             raise HpError("local terminal input ended; original agent not declared exited")
                         last_input = time.monotonic()
                         if not established:
-                            # Do not silently admit startup input before control
-                            # and actual display have established; keep it locally.
                             decoder.buffer.extend(data)
-                            continue
-                        for action, payload in decoder.feed(data):
-                            if action == "detach":
-                                return "detach", None, established
-                            send_control(control, input_command(payload, size[1]))
+                        else:
+                            forward(decoder.feed(data))
+                    elif key.data == "output":
+                        data = output.recv(65536)
+                        if not data:
+                            raise HpError("original output link ended; local delivery incomplete, agent completion unclaimed")
+                        output_buffer.extend(data)
                     elif key.data == "errors":
                         data = os.read(key.fd, 65536)
                         if not data:
@@ -139,29 +163,30 @@ def stream_control(store, context, run, control, token, acquisition, session):
                                 event = json.loads(line)
                             except ValueError:
                                 raise HpError("invalid attachment frame; original completion unknown") from None
-                            if event["type"] == "terminal.frame":
-                                if not established:
-                                    # Revalidate same original occupant before
-                                    # publishing control to focus helper/passthrough.
-                                    validate_live_run(store, context["api"], run)
-                                write_all(1, base64.b64decode(event["bytes"], validate=True))
-                                if not established:
-                                    established = True
-                                    session["established"] = True
-                                    try:
-                                        register_controller(path, context, token)
-                                    except OSError:
-                                        store.warning("focus", "controller host publication failed; focus routing incomplete")
-                                    acquisition.close()
-                                    for action, payload in decoder.feed(b""):
-                                        if action == "detach":
-                                            return "detach", None, True
-                                        send_control(control, input_command(payload, size[1]))
+                            if event["type"] == "terminal.frame" and not established:
+                                if not event.get("full"):
+                                    raise HpError("initial attachment frame is not a full screen")
+                                validate_live_run(store, context["api"], run)
+                                if ready["snapshot"]:
+                                    write_all(1, base64.b64decode(event["bytes"], validate=True))
+                                    write_all(1, base64.b64decode(ready["modes"], validate=True))
+                                output.sendall(packet({"type": "resume", "run_id": run["id"]}))
+                                established = True
+                                session["established"] = True
+                                try:
+                                    register_controller(path, context, token)
+                                except OSError:
+                                    store.warning("focus", "controller host publication failed; focus routing incomplete")
+                                acquisition.close()
+                                # Startup output and buffered replies/keys retain
+                                # their real owner and ordering, not frame bytes.
+                                ending = consume_output()
+                                if ending:
+                                    return ending
+                                forward(decoder.feed(b""))
                             elif event["type"] == "terminal.closed":
                                 reason = event.get("reason") or "attachment closed without reason"
                                 if reason == "terminal attach taken over":
-                                    # Server-confirmed successful transfer is not
-                                    # acquisition failure, even before our frame.
                                     session["transferred"] = True
                                     return "displaced", None, established
                                 if reason == "detached" and established:
@@ -176,6 +201,7 @@ def attach_run(store, context, run, is_new=False):
     path = store.run_path(run)
     token = uuid.uuid4().hex
     control = None
+    output = None
     established = False
     session = {"established": False, "transferred": False}
     ending = result = error = None
@@ -185,20 +211,22 @@ def attach_run(store, context, run, is_new=False):
         # of an interactive client: subsequent ordinary attach must take over.
         acquisition.enter_context(file_lock(path / "acquire.lock"))
         validate_live_run(store, context["api"], run)
+        output, ready, output_buffer = connect_output(path, run, token, is_new)
         cols, rows = terminal_size()
         control = subprocess.Popen([context["herdr"], "terminal", "session", "control", run["terminal_id"], "--takeover", "--cols", str(cols), "--rows", str(rows)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=cli_environment(context["socket"]), start_new_session=True)
-        ending, result, established = stream_control(store, context, run, control, token, acquisition, session)
+        ending, result, established = stream_control(store, context, run, control, token, acquisition, session, output, ready, output_buffer)
     except (HpError, OSError, ValueError, KeyboardInterrupt) as caught:
         error = caught
         # Local monotonic establishment survives later controller replacement.
         established = session["established"]
     finally:
         acquisition.close()
+        if output:
+            output.close()
         stop_control(control)
         clear_controller(path, token)
     if ending == "exit":
-        if result.get("hint"):
-            print(result["hint"], flush=True)
+        # The actual emitted hint is already part of the delivered raw output.
         if result.get("signal"):
             print(f"hp: original agent terminated by signal {result['signal']}", file=sys.stderr)
         try:

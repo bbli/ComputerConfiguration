@@ -1,0 +1,190 @@
+#!/usr/bin/env python3
+"""Offline original child for LIFE-EXIT: genuine output, trigger receipt and exit."""
+from __future__ import annotations
+
+import argparse
+import base64
+import json
+import os
+import secrets
+import sys
+import tempfile
+import termios
+import time
+import tty
+from pathlib import Path
+
+TRIGGER = "LE_EXIT_TRIGGER"
+EXIT_CODE = 7
+
+
+def identity() -> tuple[int, str]:
+    pid = os.getpid()
+    raw = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8")
+    fields = raw[raw.rfind(") ") + 2 :].split()
+    return pid, fields[19]
+
+
+def atomic_json(path: Path, value: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, temporary = tempfile.mkstemp(prefix=".exit-pi-", dir=path.parent)
+    try:
+        os.fchmod(fd, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as stream:
+            json.dump(value, stream, ensure_ascii=False)
+            stream.write("\n")
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary, path)
+    finally:
+        if os.path.exists(temporary):
+            os.unlink(temporary)
+
+
+def append_jsonl(path: Path, value: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+    try:
+        payload = (json.dumps(value, ensure_ascii=False) + "\n").encode("utf-8")
+        if os.write(fd, payload) != len(payload):
+            raise OSError("short fixture journal write")
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def terminal_observation() -> dict:
+    try:
+        size = os.get_terminal_size(0)
+        return {"ok": True, "rows": max(int(size.lines), 8), "cols": max(int(size.columns), 20)}
+    except OSError as error:
+        return {"ok": False, "error": str(error), "rows": None, "cols": None}
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--record", type=Path, required=True)
+    parser.add_argument("--input", type=Path, required=True)
+    parser.add_argument("--emitted", type=Path, required=True)
+    args = parser.parse_args()
+    for path in (args.record, args.input, args.emitted):
+        if not path.is_absolute():
+            parser.error("record, input and emitted paths must be absolute")
+
+    # Real noncanonical single-byte reads, with kernel echo disabled so the
+    # local terminal never manufactures the fixture's own render on output.
+    tty.setcbreak(0)
+    attrs = termios.tcgetattr(0)
+    attrs[3] &= ~(termios.ECHO | termios.ECHONL)
+    termios.tcsetattr(0, termios.TCSANOW, attrs)
+    active = termios.tcgetattr(0)
+    echo_disabled = not (active[3] & (termios.ECHO | termios.ECHONL))
+    pid, start = identity()
+    nonce = secrets.token_hex(6)
+    final_marker = f"LE_EXIT_FINAL_{nonce}"
+    hint_line = f"To resume this session: pi --session {nonce}"
+    try:
+        cwd = os.readlink(f"/proc/{pid}/cwd")
+    except OSError:
+        cwd = None
+    size0 = terminal_observation()
+    record = {
+        "pid": pid,
+        "start": start,
+        "nonce": nonce,
+        "argv": sys.argv,
+        "script": sys.argv[0],
+        "cwd": cwd,
+        "stdin_isatty": os.isatty(0),
+        "stdout_isatty": os.isatty(1),
+        "stderr_isatty": os.isatty(2),
+        "echo_disabled": echo_disabled,
+        "echo_flag": bool(active[3] & termios.ECHO),
+        "echonl_flag": bool(active[3] & termios.ECHONL),
+        "lflag": active[3],
+        "size": size0,
+        "rows": size0.get("rows"),
+        "cols": size0.get("cols"),
+        "trigger": TRIGGER,
+        "exit_code": EXIT_CODE,
+        "final_marker": final_marker,
+        "hint_line": hint_line,
+        "time": time.time(),
+        "time_ns": time.time_ns(),
+    }
+    if not args.input.exists():
+        fd = os.open(args.input, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        os.close(fd)
+    atomic_json(args.record, record)
+
+    emitted_initial = {
+        "pid": pid,
+        "start": start,
+        "nonce": nonce,
+        "trigger": TRIGGER,
+        "final_marker": final_marker,
+        "hint_line": hint_line,
+        "exit_code": EXIT_CODE,
+        "echo_disabled": echo_disabled,
+        "emitted": False,
+        "trigger_received_time_ns": None,
+        "final_emission_time_ns": None,
+        "time": time.time(),
+        "time_ns": time.time_ns(),
+    }
+    atomic_json(args.emitted, emitted_initial)
+
+    sys.stdout.write(f"LE_EXIT_READY_{nonce}\n")
+    sys.stdout.flush()
+
+    received = bytearray()
+    allowed = [TRIGGER.encode("ascii") + ending for ending in (b"\n", b"\r", b"\r\n")]
+    count = 0
+    while True:
+        data = os.read(0, 4096)
+        if not data:
+            break
+        count += 1
+        read_time_ns = time.time_ns()
+        append_jsonl(
+            args.input,
+            {
+                "pid": pid,
+                "start": start,
+                "nonce": nonce,
+                "index": count,
+                "bytes_b64": base64.b64encode(data).decode("ascii"),
+                "byte_length": len(data),
+                "time": time.time(),
+                "time_ns": read_time_ns,
+                "size": terminal_observation(),
+            },
+        )
+        received.extend(data)
+        if bytes(received) in allowed:
+            sys.stdout.write(final_marker + "\n" + hint_line + "\n")
+            sys.stdout.flush()
+            emission_time_ns = time.time_ns()
+            ledger = {
+                "pid": pid,
+                "start": start,
+                "nonce": nonce,
+                "trigger": TRIGGER,
+                "final_marker": final_marker,
+                "hint_line": hint_line,
+                "final_lines": [final_marker, hint_line],
+                "exit_code": EXIT_CODE,
+                "echo_disabled": echo_disabled,
+                "emitted": True,
+                "trigger_received_time_ns": read_time_ns,
+                "final_emission_time_ns": emission_time_ns,
+                "time": time.time(),
+                "time_ns": time.time_ns(),
+            }
+            atomic_json(args.emitted, ledger)
+            return EXIT_CODE
+    return EXIT_CODE
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
