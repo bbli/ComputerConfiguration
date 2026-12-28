@@ -12,7 +12,7 @@ import uuid
 from .herdr import HpError, cli_environment
 from .output import connect_output, packet
 from .state import file_lock, process_identity, read_json, validate_live_run, write_json
-from .terminal import InputDecoder, LocalTerminal, terminal_size, write_all
+from .terminal import KEYBOARD_QUERY, InputDecoder, LocalTerminal, terminal_size, write_all
 
 
 def send_control(control, command):
@@ -183,6 +183,10 @@ def stream_control(store, context, run, control, token, acquisition, session, ou
                                 ending = consume_output()
                                 if ending:
                                     return ending
+                                # A resumed agent need not repeat its startup
+                                # query. Observe this origin after restored modes
+                                # and startup bytes; never forward its replies.
+                                write_all(1, KEYBOARD_QUERY)
                                 forward(decoder.feed(b""))
                             elif event["type"] == "terminal.closed":
                                 reason = event.get("reason") or "attachment closed without reason"
