@@ -8,7 +8,7 @@ from pathlib import Path
 
 from .herdr import Herdr, HpError, socket_path
 from .labels import backing_tab_label
-from .state import SessionStore, private_directory, process_matches, read_json, validate_dedicated_pane, validate_live_run, wait_json, write_json
+from .state import SessionStore, private_directory, process_matches, read_json, validate_dedicated_pane, validate_live_run, write_json
 from .supervisor import application_environment
 from .terminal import terminal_size
 
@@ -16,6 +16,7 @@ HELP = """Usage:
   hp [pi arguments...]                  Launch pi through lite; attach here
   hp run <agent-executable> [args...]    Launch an explicitly selected coding agent
   hp attach                             Reattach a live run from this origin tab
+  hp helper restart                     Replace this server's background helper
   hp help                               Show this wrapper help
   hp -- [literal pi arguments...]       Escape a leading wrapper word
 
@@ -23,7 +24,9 @@ Agents live in the same workspace's [origin tab name] tab.
 No hp detach shortcut; hp attach takes over a live run from this origin tab.
 Ctrl+B/F12 pass through in terminal-input mode.
 Ctrl+C/Ctrl+D belong to the agent. Closing your editor does not stop it.
-Interactive terminals only; use lite pi for print/json/rpc/help/maintenance.
+Launch/attach require interactive terminals; helper restart allows redirected streams.
+Helper restart preserves agents/clients; don't close/move tabs/panes until it returns.
+Use lite pi for print/json/rpc/help/maintenance.
 Default: litellm / litellm/gpt-6.1-sol-claude-compatible[1m] (same as fish mp).
 Override with --provider NAME --model MODEL; hp run commands remain explicit.
 Default launches require lite and pi on caller PATH; hp run pi bypasses lite.
@@ -39,6 +42,10 @@ PI_VALUES = set("--provider --model --api-key --system-prompt --append-system-pr
 def parse_request(argv):
     if argv and argv[0] == "--":
         return default_pi_request(argv[1:])
+    if argv and argv[0] == "helper":
+        if argv != ["helper", "restart"]:
+            raise HpError("usage: hp helper restart", 2)
+        return {"action": "helper-restart"}
     if argv and argv[0] in ("attach", "help"):
         if len(argv) != 1:
             raise HpError(f"usage: hp {argv[0]}", 2)
@@ -109,7 +116,7 @@ def preflight(request):
                     elif not (lite_options and arg == "--skip-verify"):
                         pi_argv.append(arg)
             classify_pi(pi_argv)
-    if not os.isatty(0) or not os.isatty(1):
+    if request["action"] != "helper-restart" and (not os.isatty(0) or not os.isatty(1)):
         raise HpError("hp requires terminal stdin and stdout; use native pi for streams")
     if sys.platform != "linux":
         raise HpError("hp currently requires Linux process identity support")
@@ -149,7 +156,12 @@ def allocate_run(store, context, request):
     while f"hp-{counter}" in names:
         counter += 1
     write_json(store.path / "counter.json", counter)
-    run = {"id": uuid.uuid4().hex, "name": f"hp-{counter}", "origin_tab_id": context["origin"]["tab_id"], "workspace_id": context["origin"]["workspace_id"], "cwd": context["cwd"], "socket": context["socket"], "kind": "pi" if request["is_pi"] else Path(request["executable"]).name}
+    hosts = [pane["terminal_id"] for pane in context["api"].panes(context["origin"]["workspace_id"])
+             if pane["tab_id"] == context["origin"]["tab_id"]]
+    run = {"id": uuid.uuid4().hex, "name": f"hp-{counter}", "origin_hosts": hosts,
+           "origin_tab_id": context["origin"]["tab_id"], "workspace_id": context["origin"]["workspace_id"],
+           "cwd": context["cwd"], "socket": context["socket"],
+           "kind": "pi" if request["is_pi"] else Path(request["executable"]).name}
     path = private_directory(store.run_path(run))
     write_json(path / "request.json", request)
     run["command"] = [sys.executable, context["launcher"], "_supervise", str(path)]
@@ -198,6 +210,8 @@ def launch_run(store, context, request):
         path = store.run_path(run)
         deadline = time.monotonic() + 15
         while time.monotonic() < deadline:
+            if read_json(path / "withdrawn.json") or read_json(path / "retirement.json"):
+                raise HpError("origin retired during launch; original unavailable")
             failure = read_json(path / "failure.json")
             if failure:
                 raise HpError(failure["message"])
@@ -221,38 +235,32 @@ def launch_run(store, context, request):
 
 
 def cleanup_run(store, api, run, rollback=False):
+    from .lifecycle import remove_stopped_pane, request_stop
+    from .state import file_lock, refresh_run
+    refresh_run(store, run)
     path = store.run_path(run)
-    ready = read_json(path / "ready.json")
-    if not ready:
-        ready = {"supervisor": read_json(path / "supervisor.json")}
-    pane = validate_dedicated_pane(store, api, run, ready)
-    if rollback:
-        write_json(path / "stop.json", {"run_id": run["id"]})
-        if ready.get("child"):
-            wait_json(path / "result.json", timeout=6, owner=ready["supervisor"])
-            if process_matches(ready["child"]):
-                raise HpError("original child still live after stop; rollback incomplete")
-        write_json(path / "withdrawn.json", {"run_id": run["id"]})
-    elif read_json(path / "result.json") is None:
-        raise HpError("original process completion/capture drain not published; no cleanup")
-    # Revalidate just before destructive action; never kill a guessed occupant.
-    pane = validate_dedicated_pane(store, api, run, ready)
-    tabs = api.tabs(pane["workspace_id"])
-    tab = next(tab for tab in tabs if tab["tab_id"] == pane["tab_id"])
-    try:
-        api.call("pane.release_agent", pane_id=pane["pane_id"], source="hp:" + run["id"], agent=run["kind"])
-    except HpError as error:
-        print(f"hp: agent presentation release warning: {error}", file=sys.stderr)
-    if len(tabs) == 1 and tab["pane_count"] == 1:
+    with file_lock(path / "cleanup.lock"):
+        from .lifecycle import ready_identity
+        status = read_json(path / "retirement-status.json", {})
+        if read_json(path / "retirement.json"):
+            if not status.get("complete"):
+                raise HpError("origin retirement is independently handling this run; cleanup incomplete")
+            return
+        validate_dedicated_pane(store, api, run, ready_identity(store, run))
         if rollback:
-            raise HpError(f"retained sole workspace pane {pane['pane_id']}; original process stopped, pane cleanup incomplete")
-        return
-    api.call("pane.close", pane_id=pane["pane_id"])
-    if any(item["terminal_id"] == run["terminal_id"] for item in api.panes(pane["workspace_id"])):
-        raise HpError(f"pane close not confirmed for {pane['pane_id']}; no broader cleanup")
+            deadline = time.monotonic() + 6
+            while not request_stop(store, run):
+                if time.monotonic() >= deadline:
+                    raise HpError("original group stop/reap incomplete; rollback incomplete")
+                time.sleep(0.05)
+        elif read_json(path / "result.json") is None:
+            raise HpError("original process completion/capture drain not published; no cleanup")
+        removed = remove_stopped_pane(store, api, run)
+        if rollback and not removed:
+            raise HpError(f"retained sole workspace pane {run['pane_id']}; original stopped, pane cleanup incomplete")
     with store.lock():
         associations = read_json(store.path / "associations.json", {})
-        current_tabs = api.tabs(pane["workspace_id"])
+        current_tabs = api.tabs(run["workspace_id"])
         if not any(item["tab_id"] == run["tab_id"] for item in current_tabs):
             if associations.get(run["origin_tab_id"], {}).get("tab_id") == run["tab_id"]:
                 associations.pop(run["origin_tab_id"])
@@ -265,7 +273,7 @@ def select_run(store, context):
         if run["origin_tab_id"] != context["origin"]["tab_id"]:
             continue
         path = store.run_path(run)
-        if read_json(path / "result.json") or read_json(path / "withdrawn.json"):
+        if read_json(path / "result.json") or read_json(path / "withdrawn.json") or read_json(path / "retirement.json"):
             continue
         ready = read_json(path / "ready.json")
         if ready and not process_matches(ready.get("child")):
@@ -302,17 +310,23 @@ def main(argv):
         if argv and argv[0] == "_supervise" and len(argv) == 2:
             from .supervisor import supervise
             return supervise(argv[1])
-        if argv and argv[0] == "_helper" and len(argv) == 3:
+        if argv and argv[0] == "_helper" and len(argv) in (3, 4):
             from .reconcile import run_helper
-            return run_helper(argv[1], argv[2])
+            return run_helper(argv[1], argv[2], argv[3] if len(argv) == 4 else None)
         request = parse_request(argv)
         if request["action"] == "help":
             print(HELP)
             return 0
         context = preflight(request)
         store = SessionStore(context["socket"])
+        from .helper import HelperBusy, report_acquisition_busy, restart_helper
+        if request["action"] == "helper-restart":
+            return restart_helper(store, context)
         from .reconcile import ensure_helper
-        ensure_helper(store, context)
+        try:
+            ensure_helper(store, context)
+        except HelperBusy as error:
+            return report_acquisition_busy(store, context, error, request["action"])
         run = select_run(store, context) if request["action"] == "attach" else launch_run(store, context, request)
         if run is None:
             return 0

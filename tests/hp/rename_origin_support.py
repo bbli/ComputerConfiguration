@@ -283,6 +283,10 @@ class RenameOriginRuntime(CliPiRuntimeMixin, LaunchRepeatRuntime):
         origin_tab = self._tab_get("stage1-origin-tab", origin.tab_id)
         backing_tab = self._tab_get("stage1-backing-tab", B)
         backing_pane = self._pane_get("stage1-backing-pane", P)
+        backing_process = self._process_info("stage1-backing-process", P)
+        backing_layout = self._layout_export("stage1-backing-layout", P)
+        backing_leaf = self._layout_leaf(backing_layout, P)
+        origin_pane = self._pane_get("stage1-origin-pane", C)
         snap = self._snapshot("stage1-snapshot")
         outer = self.tmux_capture("stage1-outer", allow_failure=False).stdout.decode("utf-8", "replace")
         outer_ansi = self.tmux_capture("stage1-outer-ansi", color=True, allow_failure=False).stdout.decode("utf-8", "replace")
@@ -295,6 +299,16 @@ class RenameOriginRuntime(CliPiRuntimeMixin, LaunchRepeatRuntime):
             "backing_label_before": backing_tab.get("label") == "[Editor]",
             "backing_identity": backing_tab.get("tab_id") == B and backing_tab.get("workspace_id") == origin.workspace_id,
             "backing_pane_identity": backing_pane.get("pane_id") == P and backing_pane.get("tab_id") == B,
+            "backing_terminal_dedicated": backing_pane.get("terminal_id") == run.get("terminal_id")
+            and backing_pane.get("workspace_id") == origin.workspace_id,
+            "backing_process_supervisor_same": backing_process.get("shell_pid") == ready["supervisor"]["pid"],
+            "backing_layout_command_same": bool(
+                backing_leaf and backing_leaf.get("command") == run.get("command")
+            ),
+            "origin_pane_identity": origin_pane.get("pane_id") == C
+            and origin_pane.get("tab_id") == origin.tab_id
+            and origin_pane.get("workspace_id") == origin.workspace_id,
+            "origin_terminal_matches": origin_pane.get("terminal_id") == origin.terminal_id,
             "same_workspace": origin_tab.get("workspace_id") == backing_tab.get("workspace_id") == origin.workspace_id,
             "origin_selected": snap.get("focused_workspace_id") == origin.workspace_id
             and snap.get("focused_tab_id") == origin.tab_id
@@ -321,10 +335,15 @@ class RenameOriginRuntime(CliPiRuntimeMixin, LaunchRepeatRuntime):
             "tab_id": B,
             "origin_tab_id": origin.tab_id,
             "origin_pane_id": C,
+            "origin_terminal_id": origin.terminal_id,
             "terminal_id": run.get("terminal_id"),
             "origin_tab": origin_tab,
+            "origin_pane": origin_pane,
             "backing_tab": backing_tab,
             "backing_pane": backing_pane,
+            "backing_process": backing_process,
+            "backing_layout": backing_layout,
+            "backing_layout_command": backing_leaf.get("command") if backing_leaf else None,
             "snapshot": snap,
             "supervisor": ready["supervisor"],
             "child": ready["child"],

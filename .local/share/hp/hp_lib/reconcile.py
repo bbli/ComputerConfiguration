@@ -1,28 +1,23 @@
 """Independent event helper: current-state ordering, labels and controller focus."""
 import json
-import os
 import queue
-import subprocess
-import sys
 import threading
 import time
 from pathlib import Path
 
-from .herdr import ApiError, Herdr, HpError, cli_environment
+from .herdr import ApiError, Herdr, HpError
 from .labels import backing_tab_label
+from .lifecycle import reconcile_lifecycle
 from .state import OwnershipError, SessionStore, file_lock, process_identity, process_matches, read_json, validate_dedicated_pane, write_json
 
 
 def ensure_helper(store, context):
-    with file_lock(store.path / "helper-start.lock"):
+    from .helper import helper_acquisition, spawn_helper
+    with helper_acquisition(store, "ordinary"):
         existing = read_json(store.path / "helper.json")
         if existing and process_matches(existing.get("process")):
             return
-        log_fd = os.open(store.path / "helper.log", os.O_CREAT | os.O_APPEND | os.O_WRONLY, 0o600)
-        try:
-            subprocess.Popen([sys.executable, context["launcher"], "_helper", store.socket, str(store.path.parent)], stdin=subprocess.DEVNULL, stdout=log_fd, stderr=log_fd, start_new_session=True, env=cli_environment(store.socket))
-        finally:
-            os.close(log_fd)
+        spawn_helper(store, context)
         deadline = time.monotonic() + 5
         while time.monotonic() < deadline:
             current = read_json(store.path / "helper.json")
@@ -76,6 +71,10 @@ def reconcile_tabs(store, api):
             for index, item in enumerate(desired):
                 # Fresh read after every move: no stale-index replay after failures.
                 current = [tab["tab_id"] for tab in api.tabs(workspace)]
+                if len(current) != len(desired) or set(current) != set(desired):
+                    # Native close/create is not serialized by hp's metadata
+                    # lock. Abandon this stale order; next tick reads it anew.
+                    raise HpError("tab membership changed during ordering; correction pending")
                 if current[index] != item:
                     api.call("tab.move", tab_id=item, insert_index=index)
         store.healthy("reconcile")
@@ -86,7 +85,8 @@ def route_focus(store, api, pane_id):
         if run["pane_id"] != pane_id:
             continue
         path = store.run_path(run)
-        if read_json(path / "result.json") or read_json(path / "withdrawn.json"):
+        if (read_json(path / "result.json") or read_json(path / "withdrawn.json")
+                or read_json(path / "retirement.json")):
             return
         with file_lock(path / "controller.lock"):
             controller = read_json(path / "controller.json")
@@ -107,11 +107,17 @@ def route_focus(store, api, pane_id):
         return
 
 
-def run_helper(socket_path, root):
+def run_helper(socket_path, root, attempt_id=None):
+    from .helper import helper_source
     store = SessionStore(socket_path, root)
     api = Herdr(socket_path)
+    identity = process_identity()
+    source = helper_source(str(Path(__file__).resolve().parents[3] / "bin" / "hp"))
     with file_lock(store.path / "helper.lock"):
-        write_json(store.path / "helper.json", {"process": process_identity(), "socket": socket_path})
+        write_json(store.path / "helper.json", {"process": identity, "socket": socket_path,
+                                                "attempt_id": attempt_id, "source": source})
+        ready_path = store.path / "helper-ready.json"
+        ready_path.unlink(missing_ok=True)
         events = None
         connected = False
         stream = reader = None
@@ -132,6 +138,8 @@ def run_helper(socket_path, root):
                     pass
 
         last_reconcile = 0
+        initial_pass = False
+        subscribed_at = None
         while True:
             # Exit when selected server socket is replaced; do not borrow IDs
             # from a new instance or start/stop any server.
@@ -150,6 +158,9 @@ def run_helper(socket_path, root):
                     events = queue.Queue(maxsize=2048)
                     threading.Thread(target=read_events, args=(reader, events), daemon=True).start()
                     connected = True
+                    subscribed_at = time.time()
+                    initial_pass = False
+                    ready_path.unlink(missing_ok=True)
                     last_reconcile = 0
                 try:
                     event = events.get(timeout=0.5)
@@ -157,19 +168,36 @@ def run_helper(socket_path, root):
                     event = {}
                 if event is None:
                     connected = False
+                    ready_path.unlink(missing_ok=True)
                     reader.close()
                     stream.close()
                     store.warning("reconcile", "event link lost; correction incomplete")
                     continue
+                # Classify current terminal relationships before focus routing;
+                # never redirect a retired run to a surviving moved controller.
+                lifecycle_due = (not initial_pass or event.get("event", "").startswith(("tab_", "pane_"))
+                                 or time.monotonic() - last_reconcile > 0.5)
+                if lifecycle_due:
+                    reconcile_lifecycle(store, api, event)
                 if event.get("event") == "pane_focused":
                     try:
                         route_focus(store, api, event["data"]["pane_id"])
                     except (HpError, OSError) as error:
                         store.warning("focus", error)
-                if event.get("event", "").startswith("tab_") or time.monotonic() - last_reconcile > 2:
+                if (not initial_pass or event.get("event", "").startswith(("tab_", "pane_moved", "pane_closed"))
+                        or time.monotonic() - last_reconcile > 0.5):
                     reconcile_tabs(store, api)
                     last_reconcile = time.monotonic()
+                    if not initial_pass and lifecycle_due:
+                        # This helper owns both acceptance boundaries, on this
+                        # acknowledged subscription; stale global health is not ready.
+                        write_json(ready_path, {"process": identity, "server": store.identity,
+                                               "attempt_id": attempt_id, "source": source,
+                                               "subscription_acknowledged": subscribed_at,
+                                               "initial_pass_completed": time.time()})
+                        initial_pass = True
             except (HpError, OSError, ValueError) as error:
+                ready_path.unlink(missing_ok=True)
                 store.warning("reconcile", error)
                 if stream:
                     import socket

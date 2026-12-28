@@ -11,7 +11,8 @@ client; it does not terminate an established backing agent.
   event subscriptions, and `terminal session control` (source baseline: 0.9.5).
 - `herdr` and the selected agent executable on the invoking shell's `PATH`.
   Default pi launches additionally require both `lite` and `pi`.
-- Invocation inside a managed Herdr pane, with terminal stdin and stdout.
+- Invocation inside a managed Herdr pane. Launch/attach require terminal stdin
+  and stdout; helper management allows redirected streams.
 
 The repository's stow layout provides `.local/bin/hp` and
 `.local/share/hp/hp_lib`. Deploy **both**, preserving the executable bit, and
@@ -35,6 +36,8 @@ hp run pi ARGUMENTS              # native pi; deliberately bypass Lite
 hp run /path/to/codex ARGUMENTS   # exact executable, not a shell alias/function
 hp -- attach                    # literal pi prompt "attach", not wrapper command
 hp attach                       # reconnect to a live run from this origin tab
+hp helper restart               # replace this server's helper, not its agents
+hp -- helper restart            # literal pi prompt, not helper management
 hp help                         # wrapper usage; works without a TTY or Herdr
 ```
 
@@ -64,6 +67,69 @@ values are distinguished from flags; unknown extension option arities are not
 generically inferred. This is an interactive coding-agent wrapper, not an
 arbitrary process launcher or machine-protocol proxy.
 
+## Updating the background helper
+
+After deploying updated hp files, run `hp helper restart` from a valid managed
+pane on the selected running original Herdr server. It replaces that server's
+single helper for **all** its hp runs across tabs/workspaces, including detached
+runs. It does not restart Herdr, agents, supervisors, or existing clients.
+No Pi/Lite executable or terminal stdin/stdout is required for this command.
+`hp helper`, unknown helper subcommands, and extra restart arguments return a
+usage error rather than becoming agent prompts; use `hp -- helper ...` for a
+literal prompt. No other-server selector or supervisor-management command is
+provided.
+
+Do not close or move managed tabs/panes until the command returns. The helper's
+event subscription is replaced, not transferred; replay of native actions in
+that gap is not supported. Existing agent input/output can continue. Pending
+explicit-origin cleanup blocks restart **before** any helper stop/start, naming
+all blocking runs and their retained stage/reason/resources and diagnostic
+paths. Missing completion status is not success. Completed retirement records
+and ordinary natural-exit results do not block. If the helper is dead while
+cleanup remains pending, this command still refuses; there is no override or
+automatic rescue. Resolve that cleanup separately and retry explicitly.
+
+Restart verifies the exact old helper's Linux process identity and kernel
+lifetime-lock ownership, signals only that process, and confirms its exit/lock
+release before starting the replacement from deployed source. Success requires
+that **replacement's** subscription acknowledgment and a completed initial
+current-state reconciliation pass, not a published PID or stale healthy status.
+Helper stopping and readiness waits are bounded. Unverifiable ownership or an
+unestablished old exit fails without competing startup. A live replacement
+whose readiness times out is left running with a failed/unconfirmed outcome;
+a definite start failure or death may leave coordination unavailable. No
+rollback, automatic retry, permanent watcher, or server-restart fallback is
+installed. Initial server contact failure returns before helper action; a
+stable running server is required throughout the handoff.
+
+Overlapping explicit restarts fail busy, rather than queue or share success.
+New launches/attachments using updated hp code also fail busy during handoff,
+before run allocation or controller takeover; retry them explicitly afterward.
+Ordinary helper acquisition already in progress wins the same gate and makes
+restart fail busy. The gate is released after acquisition/handoff, not held
+for an agent's interactive lifetime. An already-running older invocation may
+still wait on the old blocking gate; it cannot acquire new busy semantics by
+updating files. Existing clients and supervisors keep their loaded code.
+Upgrade a supervisor by normally exiting its original agent through an attached
+client, allowing normal cleanup, then launching fresh hp—not by killing the
+supervisor or merely closing/reopening the local client.
+
+Handled Ctrl+C stops further handoff signals/spawns and records a bounded
+read-only final observation. It cannot undo a sent signal or completed spawn;
+a live replacement is retained, and no compensating helper is started. The
+command returns nonzero with actual live/absent/unknown dispositions. SIGKILL,
+power loss, or unhandled caller death cannot guarantee final diagnostics.
+
+Restart returns old/new identities and absolute diagnostic paths. Private
+`helper-commands/<attempt-id>/attempt.json` records the attempt/server/source,
+transitions, stage/reason and observed process dispositions. Actual exceptions
+retain a bounded traceback; timeouts do not invent one. Available `helper.log`,
+`helper-ready.json`, and `reconcile-status.json` are linked, with missing files
+explicitly noted. Each failed/interrupted attempt survives a later success;
+completed history is bounded to approximately 64 attempts (active records are
+never pruned), without credentials, prompts, environment dumps or transcripts.
+A diagnostic-write failure is reported rather than fabricated as success.
+
 ## Placement and selection
 
 Origin is your **current Herdr tab identity**, not its cwd or label. Each origin
@@ -84,6 +150,45 @@ it presents a terminal-native fuzzy picker with identifying names, status/title,
 visible ANSI-screen previews. Browsing does not control or focus the agents.
 Preview failure is shown explicitly; selection revalidates the original run and
 never falls back to a replacement occupant or another origin's agent.
+
+## Origin lifetime, movement, and retirement
+
+Closing the **Herdr origin tab** is destructive: the independent hp helper
+retires its associated originals even after local clients/editors disappear.
+Supervisors request OS termination, escalate within a bounded attempt, reap the
+original and establish termination of covered children in its original process
+group before dedicated backing removal. Deliberately escaped groups/sessions
+are not covered; forced stopping can bypass application save or quit vetoes.
+Herdr's tab-close response is not hp cleanup completion.
+
+Only positively verified dedicated panes are removed. User shells, other
+origins and sibling work are preserved. When retirement would remove the final
+workspace resource, hp first establishes a new ordinary tab in that same
+workspace; it does not launch another hp agent or adopt the replacement as the
+old origin. Failed/unsafe cleanup retains resources and per-run reasons rather
+than deleting layout as a substitute for process completion. Residual retired
+backing selection does not redirect to an old controller.
+
+A recognized move of the sole origin host into a new same-workspace tab
+transfers its runs without restarting them. Moving one host while the original
+tab survives does **not** transfer ownership: the existing moved client can
+continue, but fresh attachment still belongs to the surviving origin. Closing
+that origin subsequently stops its originals, not the moved editor host.
+
+Moving the sole host into another origin that already owns hp agents unions
+both groups and consolidates verified source panes into the destination's
+existing backing. Original names, processes, terminal identities and streams
+remain separate. Subsequent launches use that backing; existing clients clean
+up their original's current authorized location after normal final delivery.
+Closing the destination retires both groups.
+
+Classification uses retained host-terminal relationships and current state,
+not labels, a missing tab alone, or a fixed sleep. Genuinely insufficient
+observations retain an unresolved reason and preserve originals/backing.
+Already-established retirement survives temporary same-server API/event loss;
+remaining verified work is retried from current state. Server restart, helper
+death, arbitrary user backing relocation and cross-workspace origin moves are
+not newly supported. No autonomous detached natural-exit cleanup is added.
 
 ## Client keys and takeover
 
@@ -199,11 +304,19 @@ invalid wrapper grammar `2`.
 - A detached helper observes events and rereads current state after recovery.
   `reconcile-status.json`, `focus-status.json`, and `helper.log` in the session
   state directory expose helper failures independently of editor lifetime.
+  Per-run `origin-status.json` records classification/observed relationships;
+  `retirement.json` retains established intent, `retirement-status.json` records
+  stage/reason/known resources, and `stop-result.json` records independent
+  original reap/covered-group settlement. `move.json`/`move-status.json` retain
+  authorized consolidation and its observed location. Completion markers do
+  not replace authoritative process and current-layout observations.
   Private completed records support live exit delivery/identity only, not a
   historical-results interface; no full transcript is archived. The bounded
   startup queue and live output channel are not a historical-results archive.
 - Herdr server/pane/tab termination and arbitrary agent/extension behavior are
-  not prevented. No guarantee across server restart or origin deletion.
+  not prevented. Origin retirement is bounded and identity-checked, not a
+  guarantee of cleanup under unavailable operations or uncertain ownership.
+  No guarantee across server restart.
 - Dedicated simultaneous-launch, numbering-allocation, and takeover-race tests
   were explicitly deferred. This does not relax ownership safeguards.
 

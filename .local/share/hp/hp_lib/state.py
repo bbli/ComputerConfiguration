@@ -118,9 +118,22 @@ class SessionStore:
         write_json(self.path / (component + "-status.json"), {"ok": True, "time": time.time()})
 
 
+def refresh_run(store, run):
+    """Refresh only this original's retained, explicitly authorized location."""
+    current = read_json(store.run_path(run) / "run.json")
+    if current:
+        for key in ("id", "command", "terminal_id", "workspace_id", "kind", "name", "cwd", "socket"):
+            if key in run and current.get(key) != run[key]:
+                raise HpError(f"{run['name']}: retained original identity changed")
+        run.update(current)
+    return run
+
+
 def validate_live_run(store, api, run):
+    refresh_run(store, run)
     path = store.run_path(run)
-    if read_json(path / "result.json") is not None or read_json(path / "withdrawn.json"):
+    if (read_json(path / "result.json") is not None or read_json(path / "withdrawn.json")
+            or read_json(path / "retirement.json")):
         raise HpError(f"{run['name']}: original run unavailable")
     ready = read_json(path / "ready.json")
     if not ready or not process_matches(ready.get("supervisor")) or not process_matches(ready.get("child")):
@@ -134,6 +147,23 @@ class OwnershipError(HpError):
 
 
 def validate_dedicated_pane(store, api, run, ready):
+    refresh_run(store, run)
+    move = read_json(store.run_path(run) / "move.json")
+    if move and move.get("run_id") == run["id"] and move.get("terminal_id") == run["terminal_id"]:
+        current = api.pane(run["pane_id"])
+        if (current["tab_id"] == move["target_tab_id"]
+                and current["workspace_id"] == run["workspace_id"]
+                and current["terminal_id"] == run["terminal_id"]):
+            candidate = {**run, "pane_id": current["pane_id"], "tab_id": current["tab_id"]}
+            validate_pane_location(api, candidate, ready)
+            # Consumers can use the proven target before helper publication catches up.
+            run.update(candidate)
+            return current
+    return validate_pane_location(api, run, ready)
+
+
+def validate_pane_location(api, run, ready):
+    """Strict occupant/location check; relocation authorization is a separate guard."""
     pane = api.pane(run["pane_id"])
     if pane["terminal_id"] != run["terminal_id"] or pane["workspace_id"] != run["workspace_id"] or pane["tab_id"] != run["tab_id"]:
         raise OwnershipError(f"{run['name']}: backing identity changed; cleanup unsafe")

@@ -62,7 +62,7 @@ class Herdr:
 
     def subscribe(self):
         stream = self.connect()
-        names = ("tab.created", "tab.closed", "tab.renamed", "tab.moved", "pane.focused", "pane.moved")
+        names = ("tab.created", "tab.closed", "tab.renamed", "tab.moved", "pane.focused", "pane.moved", "pane.closed")
         request = {"id": "hp-events", "method": "events.subscribe", "params": {"subscriptions": [{"type": name} for name in names]}}
         stream.sendall(json.dumps(request).encode() + b"\n")
         reader = stream.makefile("rb")

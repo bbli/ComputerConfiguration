@@ -5,7 +5,6 @@ import os
 import pty
 import re
 import selectors
-import signal
 import subprocess
 import termios
 import time
@@ -14,7 +13,8 @@ from pathlib import Path
 from .herdr import Herdr, HpError
 from .agent_status import AgentStatusReporter
 from .output import OutputRelay
-from .state import process_identity, read_json, wait_json, write_json
+from .state import file_lock, process_identity, read_json, wait_json, write_json
+from .stopping import OwnedGroupStopper, process_record
 from .terminal import resize_pty, terminal_size, write_all
 
 RESERVED = set("TERM COLORTERM TERM_PROGRAM TERM_PROGRAM_VERSION LINES COLUMNS PWD OLDPWD SHLVL _ ITERM_SESSION_ID LC_TERMINAL LC_TERMINAL_VERSION WEZTERM_PANE KITTY_WINDOW_ID WT_SESSION TMUX TMUX_PANE STY ZELLIJ ZELLIJ_SESSION_NAME ZELLIJ_PANE_ID CODEX_THREAD_ID OMPCODE CLAUDECODE CLAUDE_CODE_CHILD_SESSION CLAUDE_CODE_SESSION_ID CLAUDE_CODE_MESSAGING_TOKEN".split())
@@ -80,7 +80,6 @@ def relay_agent(child, stdout_master, stderr_master, run_path, output=None, init
     selector.register(stderr_master, selectors.EVENT_READ, "stderr")
     output_fds = {stdout_master, stderr_master}
     tail = bytearray()
-    stopping = None
     size = initial_size
     last_output = time.monotonic()
     exited_at = None
@@ -96,12 +95,11 @@ def relay_agent(child, stdout_master, stderr_master, run_path, output=None, init
                 # lifetime: inherited slave handles may never produce EOF.
                 if not (output and output.paused) and time.monotonic() - max(exited_at, last_output) >= 0.3:
                     break
-            if read_json(run_path / "stop.json") and child.poll() is None:
-                if stopping is None:
-                    os.killpg(child.pid, signal.SIGTERM)
-                    stopping = time.monotonic()
-                elif time.monotonic() - stopping > 3:
-                    os.killpg(child.pid, signal.SIGKILL)
+            if read_json(run_path / "stop.json"):
+                # The independent stopper owns deadlines/reap; this loop must not
+                # wait for an abandoned screen handoff after destructive abort.
+                if output and output.paused:
+                    output.disconnect()
             # Keep initial caller dimensions until first control acquisition;
             # do not turn backing-layout geometry into a spurious Pi redraw.
             current_size = terminal_size()
@@ -171,8 +169,31 @@ def supervise(run_path):
     output = None
     try:
         output = OutputRelay(run_path, config["id"])
-        child, stdout_fd, stderr_fd = spawn_agent(request, config)
-        ready = {"supervisor": identity, "child": process_identity(child.pid), "run_id": config["id"]}
+        with file_lock(run_path / "admission.lock"):
+            if read_json(run_path / "withdrawn.json") or read_json(run_path / "retirement.json"):
+                raise HpError("original admission withdrawn")
+            current = read_json(run_path / "run.json", config)
+            panes = api.call("pane.list")["panes"]
+            hosts = set(current.get("origin_hosts", []))
+            if not any(pane["tab_id"] == current["origin_tab_id"] for pane in panes):
+                relocated = [pane for pane in panes if pane["terminal_id"] in hosts]
+                if not relocated:
+                    write_json(run_path / "withdrawn.json", {"run_id": config["id"], "reason": "origin absent before admission"})
+                    raise HpError("origin absent before original admission")
+                if (len({pane["tab_id"] for pane in relocated}) != 1
+                        or any(pane["workspace_id"] != config["workspace_id"] for pane in relocated)):
+                    raise HpError("origin cause unresolved before original admission")
+            child, stdout_fd, stderr_fd = spawn_agent(request, config)
+            record = process_record(child.pid)
+            child_identity = {"pid": child.pid, "start": record["start"]} if record else None
+            ready = {"supervisor": identity, "child": child_identity, "run_id": config["id"]}
+            write_json(run_path / "admission.json", ready)
+            stopper = OwnedGroupStopper(child, child_identity, run_path, config["id"])
+            stopper.start()
+        # Admission precedes readiness; retirement of an unpublished child still
+        # has the actual original identity and independent termination owner.
+        if read_json(run_path / "withdrawn.json") or read_json(run_path / "retirement.json"):
+            write_json(run_path / "stop.json", {"run_id": config["id"]})
         write_json(run_path / "ready.json", ready)
         try:
             api.call("pane.report_agent", pane_id=config["pane_id"], source="hp:" + config["id"], agent=config["kind"], state="unknown")

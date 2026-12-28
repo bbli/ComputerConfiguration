@@ -1,0 +1,11 @@
+#!/usr/bin/env python3
+"""Disposable client for Herdr-owned persistent coding agents."""
+import sys
+from pathlib import Path
+
+# Works both in this stow checkout and when deployed under ~/.local.
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "share" / "hp"))
+from hp_lib.cli import main
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
