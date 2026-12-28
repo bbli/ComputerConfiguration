@@ -136,10 +136,22 @@ the backing child. Later attachment does not change the original environment or
 rerun Lite setup.
 
 The inner PTY session is outside Herdr's ordinary outer-pane foreground-process
-scan. hp therefore explicitly reports logical agent kind `pi` (not `lite`) with
-state `unknown` and assigns its `hp-N` name. This preserves identity but does not
-promise automatic idle/working lifecycle detection; the existing authoritative
-`unknown` report behavior is unchanged.
+scan. hp therefore initially reports the logical agent kind `pi` (not `lite`)
+with state `unknown` and assigns its `hp-N` name. A separate best-effort reporter
+then bridges Herdr's actual `agent.explain` screen-classifier results to that
+same original's custom authority with increasing report sequences. It validates
+the current dedicated pane/terminal and occupant, skips unavailable or
+full-lifecycle-authoritative classification, and stops with the original.
+Idle is debounced and empty startup screens are not reported as idle. Herdr
+itself derives `done` from idle completion and seen state; hp never invents a
+done report. Input/output forwarding does not wait for status API calls.
+
+Recognition is limited by the installed Herdr manifest: an unmatched nonempty
+known-agent screen uses Herdr's idle fallback, and the baseline Pi rules do not
+recognize every approval/question dialog as blocked. Status is not proof of
+completion or approval safety. `agent-status.json` in each private run directory
+records the last bridged state/sequence or reporting error. No Pi extension or
+global Herdr configuration change is required.
 
 A dedicated supervisor owns the original agent under PTYs and captures stdout
 separately from stderr, relaying their actually observed merge. Original exit

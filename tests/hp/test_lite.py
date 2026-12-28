@@ -162,6 +162,7 @@ class TestLitePreflight(unittest.TestCase):
         store.run_path.return_value = run_path
         self.api.call.side_effect = None
         self.api.call.return_value = {"agents": []}
+        self.api.panes.return_value = [{"tab_id": "tab", "terminal_id": "origin-terminal"}]
         run = cli.allocate_run(store, context, request)
         self.assertEqual(run["kind"], "pi")
         retained = read_json(run_path / "request.json")
@@ -181,9 +182,10 @@ class TestLiteSupervisor(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory)
             request = {"executable": "/caller/bin/lite", "argv": ["pi"], "is_pi": True}
-            config = {"socket": "/unused/socket", "pane_id": "backing", "id": "run", "kind": "pi", "name": "hp-1"}
+            config = {"socket": "/unused/socket", "pane_id": "backing", "id": "run", "kind": "pi", "name": "hp-1", "origin_tab_id": "origin", "workspace_id": "workspace"}
             (path / "request.json").write_text("{}")
             api = Mock()
+            api.call.return_value = {"panes": [{"tab_id": "origin"}]}
             child = Mock(pid=123)
             hint = "To resume this session: pi --session actual-session"
             with patch.object(supervisor, "wait_json", side_effect=[request, config]), \
@@ -192,12 +194,16 @@ class TestLiteSupervisor(unittest.TestCase):
                  patch.object(supervisor.termios, "tcgetattr", return_value=[]), \
                  patch.object(supervisor.termios, "tcsetattr"), \
                  patch("tty.setraw"), \
+                 patch.object(supervisor, "OwnedGroupStopper"), \
+                 patch.object(supervisor, "AgentStatusReporter") as reporter, \
                  patch.object(supervisor, "spawn_agent", return_value=(child, 10, 11)) as spawn, \
                  patch.object(supervisor, "relay_agent", return_value=(0, (hint + "\n").encode())), \
                  patch.object(supervisor.time, "sleep", side_effect=StopSupervisor):
                 with self.assertRaises(StopSupervisor):
                     supervisor.supervise(path)
             spawn.assert_called_once_with(request, config)
+            reporter.return_value.start.assert_called_once_with()
+            reporter.return_value.stop.assert_called_once_with()
             api.call.assert_any_call("pane.report_agent", pane_id="backing", source="hp:run", agent="pi", state="unknown")
             api.call.assert_any_call("agent.rename", target="backing", name="hp-1")
             result = read_json(path / "result.json")

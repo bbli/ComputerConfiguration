@@ -31,12 +31,13 @@ def socket_path(env):
 
 
 class Herdr:
-    def __init__(self, path):
+    def __init__(self, path, timeout=8):
         self.path = str(path)
+        self.timeout = timeout
 
-    def connect(self, timeout=8):
+    def connect(self, timeout=None):
         stream = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        stream.settimeout(timeout)
+        stream.settimeout(self.timeout if timeout is None else timeout)
         try:
             stream.connect(self.path)
         except OSError:

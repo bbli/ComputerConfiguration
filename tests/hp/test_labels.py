@@ -71,7 +71,7 @@ class TestLabelCallsites(unittest.TestCase):
             store.run_path.return_value = path
 
             def read_state(filename, default=None):
-                return {"ready": True} if filename.name == "ready.json" else default
+                return {"ready": True} if filename.name == "ready.json" else ({} if filename.name == "associations.json" else default)
 
             with patch.object(cli, "allocate_run", return_value=run), patch.object(
                 cli, "read_json", side_effect=read_state

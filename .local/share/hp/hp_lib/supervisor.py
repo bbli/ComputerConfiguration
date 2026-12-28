@@ -12,6 +12,7 @@ import time
 from pathlib import Path
 
 from .herdr import Herdr, HpError
+from .agent_status import AgentStatusReporter
 from .output import OutputRelay
 from .state import process_identity, read_json, wait_json, write_json
 from .terminal import resize_pty, terminal_size, write_all
@@ -178,7 +179,12 @@ def supervise(run_path):
             api.call("agent.rename", target=config["pane_id"], name=config["name"])
         except (HpError, OSError) as error:
             write_json(run_path / "presentation-warning.json", {"message": str(error)})
-        code, stdout_tail = relay_agent(child, stdout_fd, stderr_fd, run_path, output, request.get("size"))
+        reporter = AgentStatusReporter(run_path, config, ready, child)
+        reporter.start()
+        try:
+            code, stdout_tail = relay_agent(child, stdout_fd, stderr_fd, run_path, output, request.get("size"))
+        finally:
+            reporter.stop()
         result = {"run_id": config["id"], "child": ready["child"], "code": code if code >= 0 else 128 - code, "signal": -code if code < 0 else None, "hint": resume_hint(stdout_tail, request["is_pi"]), "drained": True}
         write_json(run_path / "result.json", result)
         output.finish(result)
